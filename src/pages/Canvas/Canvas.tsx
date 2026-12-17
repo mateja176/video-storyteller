@@ -726,6 +726,7 @@ const Canvas: React.FC<CanvasProps> = ({
           {isAuthor && (
             <>
               <ListItem
+                aria-label="Toggle text blocks"
                 disabled={fetchStoriesStatus === 'in progress'}
                 button
                 onClick={() => {

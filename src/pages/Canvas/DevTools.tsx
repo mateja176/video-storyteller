@@ -518,6 +518,7 @@ const StoryMonitor = ({
       >
         {isPlaying ? (
           <ListItem
+            aria-label="Pause story"
             button
             onClick={() => {
               setElapsedTime(elapsedTime + Date.now() - timeoutStart);
@@ -546,6 +547,7 @@ const StoryMonitor = ({
             }
           >
             <ListItem
+              aria-label="Play story"
               button
               disabled={!canPlay}
               onClick={() => {
@@ -561,6 +563,7 @@ const StoryMonitor = ({
           </Tooltip>
         )}
         <ListItem
+          aria-label="Stop story"
           button
           disabled={!canStop}
           onClick={() => {

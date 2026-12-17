@@ -9,6 +9,7 @@
     "build": "react-scripts --openssl-legacy-provider build",
     "prerender": "react-snapshot",
     "test": "react-scripts test",
+    "test:browser": "node scripts/browser/run.cjs",
     "test:firestore": "firebase emulators:exec --only firestore --project demo-video-storyteller \"node --test scripts/testFirestore.js\"",
     "typecheck": "tsc --noEmit",
     "eject": "react-scripts eject",
