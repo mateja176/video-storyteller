@@ -24,14 +24,68 @@ function makeAccount(projectId) {
 
 async function storyFlow(
   page,
-  { origin, firestoreOrigin, artifacts, apiKey, account },
+  {
+    origin,
+    firestoreOrigin,
+    artifacts,
+    apiKey,
+    storageBucket,
+    account,
+    audioFixture,
+  },
 ) {
   const report = [];
   const { uid, email, displayName } = account;
+  const audioId = 'browser-test-tone.wav';
+  const audioPath = `audio/${uid}/${audioId}`;
+  const storageListUrl = `https://firebasestorage.googleapis.com/v0/b/${storageBucket}/o`;
+  const storageObjectUrl = `${storageListUrl}/${encodeURIComponent(audioPath)}`;
+  const cors = {
+    'access-control-allow-origin': origin,
+    'access-control-allow-headers':
+      'authorization, content-type, range, x-firebase-gmpid, x-firebase-storage-version',
+    'access-control-allow-methods': 'GET, HEAD, OPTIONS, POST',
+  };
 
   const context = page.context();
-  await context.route('**/*', (route) => {
-    const url = route.request().url();
+  await context.route('**/*', async (route) => {
+    const request = route.request();
+    const url = request.url();
+    const method = request.method();
+    const [endpoint, query = ''] = url.split('?');
+    const params = query.split('&');
+    if (
+      endpoint === storageListUrl &&
+      params.includes(`prefix=${encodeURIComponent(`audio/${uid}/`)}`)
+    ) {
+      if (method === 'OPTIONS') {
+        return route.fulfill({ status: 204, headers: cors });
+      }
+      return route.fulfill({
+        json: { items: [{ name: audioPath }] },
+        headers: cors,
+      });
+    }
+    if (endpoint === storageObjectUrl) {
+      if (method === 'OPTIONS') {
+        return route.fulfill({ status: 204, headers: cors });
+      }
+      if (params.includes('alt=media')) {
+        const response = await route.fetch({ url: audioFixture.url });
+        return route.fulfill({ response });
+      }
+      return route.fulfill({
+        json: {
+          bucket: storageBucket,
+          name: audioPath,
+          contentType: 'audio/wav',
+          updated: '2026-01-01T00:00:00.000Z',
+          metadata: { name: audioId },
+          downloadTokens: 'browser-test-fixture',
+        },
+        headers: cors,
+      });
+    }
     if (url.startsWith(`${origin}/`) || url.startsWith(`${firestoreOrigin}/`)) {
       return route.continue();
     }
@@ -42,11 +96,14 @@ async function storyFlow(
       /\/(?:getAccountInfo|accounts:lookup)\?/.test(url) &&
       url.endsWith(`?key=${apiKey}`)
     ) {
+      if (method === 'OPTIONS') {
+        return route.fulfill({ status: 204, headers: cors });
+      }
       return route.fulfill({
         json: {
           users: [{ localId: uid, email, displayName, emailVerified: true }],
         },
-        headers: { 'access-control-allow-origin': origin },
+        headers: cors,
       });
     }
     return route.abort();
@@ -74,7 +131,7 @@ async function storyFlow(
     { origin, apiKey, ...account },
   );
 
-  page.setDefaultTimeout(12000);
+  page.setDefaultTimeout(30000);
   const editor = page.locator('.canvas-wrapper [contenteditable=true]');
   const cards = page.locator('.actions-timeline .action-card');
   const mainMenu = page.locator('.main-menu');
@@ -125,18 +182,7 @@ async function storyFlow(
       .hover();
   }
 
-  const first = 'Browser test draft';
-  const second = 'Browser test alternate';
-  const renamed = 'Browser test renamed';
-  const content = 'A saved browser test scene';
-  const pageErrors = [];
-  page.on('pageerror', (error) => pageErrors.push(error.message));
-  try {
-    await page.goto(`${origin}/canvas`);
-    await page.waitForURL(/\/canvas\/[\w-]+$/);
-    const firstUrl = await createStory(first);
-    report.push(`Created ${first} at ${firstUrl}`);
-
+  async function addTextBlock(content) {
     const template = page.locator('.right-drawer [draggable=true]');
     if (!(await template.isVisible()))
       await button('Toggle text blocks').click();
@@ -152,6 +198,129 @@ async function storyFlow(
       .locator('.canvas-wrapper')
       .click({ position: { x: 650, y: 230 } });
     await editor.getByText(content, { exact: true }).waitFor();
+  }
+
+  async function verifyAudioTransport() {
+    await createStory('Browser test audio');
+    const toggleAudio = page.getByTitle('Toggle open audio', { exact: true });
+    const audioChoice = page.getByText('Browser Test Tone', { exact: true });
+    await toggleAudio.click();
+    await audioChoice.click();
+    await cards.first().waitFor();
+    await addTextBlock('A scene with audio');
+    await cards.nth(2).waitFor();
+
+    const dwellMs = 5000;
+    for (const index of [0, 1]) {
+      const card = cards.nth(index);
+      await card.locator('input[name="duration"]').fill(String(dwellMs));
+      await card
+        .getByRole('button', { name: 'Save edit', exact: true })
+        .click();
+    }
+
+    await toggleAudio.click();
+    const audio = page.locator(`audio[id="${audioId}"]`);
+    const element = await audio.elementHandle();
+    await page.waitForFunction(
+      ([media, duration]) =>
+        media instanceof HTMLAudioElement &&
+        media.readyState >= HTMLMediaElement.HAVE_METADATA &&
+        Math.abs(media.duration - duration) < 0.05,
+      [element, audioFixture.duration],
+    );
+    const waitForPosition = (seconds) =>
+      page.waitForFunction(
+        ([media, expected]) =>
+          media.paused &&
+          !media.seeking &&
+          Math.abs(media.currentTime - expected) < 0.05,
+        [element, seconds],
+      );
+    const waitForAdvance = (fromSeconds) =>
+      page.waitForFunction(
+        ([media, from]) =>
+          !media.paused &&
+          media.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA &&
+          media.currentTime > from + 0.15,
+        [element, fromSeconds],
+      );
+
+    await cards.nth(1).click({ position: { x: 15, y: 8 } });
+    await waitForPosition(dwellMs / 1000);
+    report.push(
+      'Sought to 5 seconds through a timeline card while audio was paused',
+    );
+
+    await button('Play story').click();
+    await waitForAdvance(dwellMs / 1000);
+    await button('Pause story').click();
+    await page.waitForFunction((media) => media.paused, element);
+    const pausedAt = await element.evaluate((media) => media.currentTime);
+    if (pausedAt <= dwellMs / 1000 || pausedAt >= (2 * dwellMs) / 1000) {
+      throw new Error(`Audio paused outside the playing scene at ${pausedAt}s`);
+    }
+    await page.screenshot({ path: `${artifacts}/audio-paused.png` });
+
+    await button('Play story').click();
+    await waitForAdvance(pausedAt);
+    await button('Stop story').click();
+    await waitForPosition(0);
+    report.push(
+      'Played and paused real Chromium audio, resumed from the paused position, and stopped at zero',
+    );
+
+    await button('Play story').click();
+    await waitForAdvance(0);
+    const audioUrl = page.url();
+    await mainMenu
+      .getByRole('button', { name: 'New story', exact: true })
+      .click();
+    await page
+      .getByPlaceholder('New story', { exact: true })
+      .fill('Browser test silent');
+    const playingBeforeReplace = await element.evaluate((media) => ({
+      paused: media.paused,
+      currentTime: media.currentTime,
+    }));
+    if (
+      playingBeforeReplace.paused ||
+      playingBeforeReplace.currentTime <= 0.15 ||
+      playingBeforeReplace.currentTime >= (2 * dwellMs) / 1000
+    ) {
+      throw new Error(
+        `Audio was not actively playing before story replacement (${JSON.stringify(
+          playingBeforeReplace,
+        )})`,
+      );
+    }
+    await button('Create').click();
+    await page.waitForURL(
+      (url) => /^\/canvas\/[\w-]+$/.test(url.pathname) && url.href !== audioUrl,
+    );
+    await mainMenu
+      .getByRole('button', { name: 'Rename', exact: true })
+      .waitFor();
+    await waitForPosition(0);
+    await button('Play story').waitFor();
+    report.push(
+      'Replaced the active story while playing and verified the outgoing audio paused and rewound to zero',
+    );
+  }
+
+  const first = 'Browser test draft';
+  const second = 'Browser test alternate';
+  const renamed = 'Browser test renamed';
+  const content = 'A saved browser test scene';
+  const pageErrors = [];
+  page.on('pageerror', (error) => pageErrors.push(error.message));
+  try {
+    await page.goto(`${origin}/canvas`);
+    await page.waitForURL(/\/canvas\/[\w-]+$/);
+    const firstUrl = await createStory(first);
+    report.push(`Created ${first} at ${firstUrl}`);
+
+    await addTextBlock(content);
     await cards.nth(1).waitFor();
     const save = mainMenu.getByRole('button', { name: 'Save', exact: true });
     await save.click();
@@ -224,14 +393,40 @@ async function storyFlow(
     report.push(
       'Switched stories, verified both stayed public on reopen and copied each exact URL after renaming only the selected story',
     );
+    await storyLink(first).click();
+    await page.waitForURL(firstUrl);
+    await verifyAudioTransport();
     if (pageErrors.length)
       throw new Error(`Uncaught browser errors: ${pageErrors.join('; ')}`);
     return [...report, 'VS-1 browser scenario passed'].join('\n');
   } catch (error) {
+    const audioDebug = await page
+      .evaluate((id) => {
+        const media = document.querySelector(`audio[id="${id}"]`);
+        if (!media) return 'audio: none';
+        const seekable = [];
+        for (let i = 0; i < media.seekable.length; i += 1) {
+          seekable.push([media.seekable.start(i), media.seekable.end(i)]);
+        }
+        return `audio: readyState=${media.readyState} paused=${
+          media.paused
+        } seeking=${media.seeking} currentTime=${media.currentTime} duration=${
+          media.duration
+        } seekable=${JSON.stringify(seekable)}`;
+      }, audioId)
+      .catch(() => 'audio: unavailable');
     await page
       .screenshot({ path: `${artifacts}/failure.png`, timeout: 5000 })
       .catch(() => {});
-    throw new Error([...report, ...pageErrors, String(error)].join('\n'));
+    throw new Error(
+      [
+        ...report,
+        `URL: ${page.url()}`,
+        audioDebug,
+        ...pageErrors,
+        String(error),
+      ].join('\n'),
+    );
   }
 }
 

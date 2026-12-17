@@ -22,5 +22,9 @@ The test supplies a synthetic Firebase Auth session and exercises the
 application's Firestore code against the emulator. It blocks external browser
 requests. It checks story creation, text drag and edit, saving and reopening
 after reload, playback of the saved text edit, switching between stories, and
-the selected story's rename and copied public URL. Google sign-in, remote
-Firebase services, and third-party share sites are outside its scope.
+the selected story's rename and copied public URL. It also serves a synthetic
+WAV through intercepted Storage requests. Chromium plays the WAV in the editor's
+native audio element. The test checks timeline seek, playback advancement,
+pause, resume, rewind on stop, and stopping and rewinding outgoing audio on
+story replacement. Google sign-in, remote Firebase services, and third-party
+share sites are outside its scope.

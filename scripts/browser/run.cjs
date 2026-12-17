@@ -8,11 +8,13 @@ const {
   rm,
   writeFile,
 } = require('node:fs/promises');
+const { createServer: createHttpServer } = require('node:http');
 const { createServer } = require('node:net');
 const { homedir, tmpdir } = require('node:os');
 const { join, resolve } = require('node:path');
 const { setTimeout: delay } = require('node:timers/promises');
 const { parseEnv, promisify } = require('node:util');
+const { makeAudioFixture } = require('./audio-fixture.cjs');
 const { makeAccount, storyFlow } = require('./story-flow.cjs');
 
 const exec = promisify(execFile);
@@ -27,6 +29,64 @@ let cleaningUp = false;
 
 for (const signal of ['SIGINT', 'SIGTERM']) {
   process.once(signal, () => stop.abort(new Error(`Interrupted by ${signal}`)));
+}
+
+async function startAudioServer(wav, corsOrigin) {
+  const server = createHttpServer((req, res) => {
+    const baseHeaders = {
+      'access-control-allow-origin': corsOrigin,
+      'accept-ranges': 'bytes',
+      'content-type': 'audio/wav',
+    };
+    if (req.method === 'OPTIONS') {
+      res.writeHead(204, {
+        ...baseHeaders,
+        'access-control-allow-headers': 'range',
+        'access-control-allow-methods': 'GET, HEAD, OPTIONS',
+      });
+      res.end();
+      return;
+    }
+    const total = wav.length;
+    const range = req.headers.range;
+    if (range) {
+      const match = /^bytes=(\d*)-(\d*)$/.exec(range);
+      if (match) {
+        const start = match[1] ? Number(match[1]) : 0;
+        const end = match[2]
+          ? Math.min(Number(match[2]), total - 1)
+          : total - 1;
+        if (start >= total || start > end) {
+          res.writeHead(416, {
+            ...baseHeaders,
+            'content-range': `bytes */${total}`,
+          });
+          res.end();
+          return;
+        }
+        const chunk = wav.subarray(start, end + 1);
+        res.writeHead(206, {
+          ...baseHeaders,
+          'content-range': `bytes ${start}-${end}/${total}`,
+          'content-length': String(chunk.length),
+        });
+        res.end(req.method === 'HEAD' ? undefined : chunk);
+        return;
+      }
+    }
+    res.writeHead(200, {
+      ...baseHeaders,
+      'content-length': String(total),
+    });
+    res.end(req.method === 'HEAD' ? undefined : wav);
+  });
+  server.listen(0, host);
+  await once(server, 'listening');
+  const { port } = server.address();
+  return {
+    url: `http://${host}:${port}/tone.wav`,
+    close: () => promisify(server.close.bind(server))(),
+  };
 }
 
 async function checkPort(port) {
@@ -100,10 +160,11 @@ async function main() {
   const children = [];
   const session = `video-storyteller-${process.pid}`;
   let browserStarted = false;
+  let audioServer = null;
   const runCli = (args, options) =>
     exec(cli, [`-s=${session}`, ...args], {
       cwd: temp,
-      timeout: 120000,
+      timeout: 180000,
       ...options,
     });
   try {
@@ -164,12 +225,16 @@ async function main() {
 
     browserStarted = true;
     await runCli(['open', '--config=playwright.json'], { signal: stop.signal });
+    const { duration: audioDuration, wav } = makeAudioFixture();
+    audioServer = await startAudioServer(wav, origin);
     const options = {
       origin,
       firestoreOrigin,
       artifacts,
       apiKey: env.REACT_APP_FIREBASE_CONFIG_API_KEY,
+      storageBucket: env.REACT_APP_FIREBASE_CONFIG_STORAGE_BUCKET,
       account: makeAccount(env.REACT_APP_FIREBASE_CONFIG_PROJECT_ID),
+      audioFixture: { duration: audioDuration, url: audioServer.url },
     };
     await writeFile(
       join(temp, 'scenario.js'),
@@ -193,6 +258,7 @@ async function main() {
     cleaningUp = true;
     if (browserStarted)
       await runCli(['close'], { timeout: 10000 }).catch(console.error);
+    if (audioServer) await audioServer.close().catch(console.error);
     await Promise.all(children.reverse().map(stopChild));
     await rm(temp, { recursive: true, force: true });
   }
