@@ -59,6 +59,10 @@ import {
   initialHoveredBlockId,
 } from './CanvasContext';
 import {
+  audioPositionMsForCursor,
+  sumPrecedingDurationMs,
+} from './audioSync';
+import {
   canStopPlayback,
   computePausedElapsedMs,
   getNormalizedElapsedMs,
@@ -210,7 +214,8 @@ const StoryMonitor = ({
     setIsPlaying(false);
     setRef(elapsedTimeRef, initialElapsedTime);
     setElapsedTime(initialElapsedTime);
-  }, [clearPendingTimer, setIsPlaying, setElapsedTime]);
+    setTotalElapsedTime(initialElapsedTime);
+  }, [clearPendingTimer, setElapsedTime, setIsPlaying, setTotalElapsedTime]);
 
   const cancelPlaybackRef = React.useRef(cancelPlayback);
   setRef(cancelPlaybackRef, cancelPlayback);
@@ -400,6 +405,7 @@ const StoryMonitor = ({
         setIsPlaying(false);
         setRef(elapsedTimeRef, initialElapsedTime);
         setElapsedTime(initialElapsedTime);
+        setTotalElapsedTime(initialElapsedTime);
         setLastJumpedToActionId(plan.lastActiveActionId);
         analytics.logEvent({ type: 'completeStory' });
       }
@@ -410,6 +416,7 @@ const StoryMonitor = ({
       setIsPlaying(false);
       setRef(elapsedTimeRef, initialElapsedTime);
       setElapsedTime(initialElapsedTime);
+      setTotalElapsedTime(initialElapsedTime);
     }
 
     return undefined;
@@ -428,6 +435,7 @@ const StoryMonitor = ({
     nextActiveActionId,
     setElapsedTime,
     setIsPlaying,
+    setTotalElapsedTime,
   ]);
 
   React.useEffect(() => {
@@ -638,6 +646,8 @@ const StoryMonitor = ({
       setRef(elapsedTimeRef, initialElapsedTime);
       setElapsedTime(initialElapsedTime);
 
+      const destinationId = precedingAction ? precedingAction.id : 0;
+
       if (precedingAction) {
         setLastJumpedToActionId(precedingAction.id);
 
@@ -645,6 +655,20 @@ const StoryMonitor = ({
       } else {
         dispatch(ActionCreators.jumpToAction(0));
       }
+
+      const skippedAfter = skippedActionIds.includes(id)
+        ? skippedActionIds
+        : skippedActionIds.concat(id);
+
+      setTotalElapsedTime(
+        audioPositionMsForCursor({
+          stagedActionIds,
+          skippedActionIds: skippedAfter,
+          durations,
+          currentStateIndex: stagedActionIds.indexOf(destinationId),
+          isPlaying,
+        }),
+      );
     }
   };
 
@@ -1006,13 +1030,7 @@ const StoryMonitor = ({
                         setElapsedTime(initialElapsedTime);
                       }
 
-                      const precedingDurations = durations.slice(0, i);
-                      const newTotalElapsedTime = precedingDurations.reduce(
-                        (totalElapsed, dur) => totalElapsed + dur,
-                        0,
-                      );
-
-                      setTotalElapsedTime(newTotalElapsedTime);
+                      setTotalElapsedTime(sumPrecedingDurationMs(durations, i));
 
                       analytics.logEvent({ type: 'jumpToAction' });
                     }

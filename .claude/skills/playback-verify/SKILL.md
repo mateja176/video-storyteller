@@ -81,7 +81,7 @@ CI=true npx react-scripts test --watchAll=false src/pages/Canvas/playbackModel.t
   - Every step checks `mounted`, `storyId`, `selectedActionId`, `isPlaying`, `elapsedTime`, `completionCount`, `playCount`, `stopCount`, `canPlay`, `canStop`, and `console.error` count.
 - **Exclusions**:
   - Generated histories provide bounded evidence over sampled schedules, not an exhaustive proof over unbounded histories or story sizes.
-  - Does not cover `<audio>` element synchronization in `Canvas.tsx` (tracked separately), `Progress.tsx` interval percentage rendering, action insertion/deletion/reordering/sweep, mid-play `ActionCardForm` duration edits, `deleteAll` popover flow, real browser layout/CSS, or Firestore persistence.
+  - Does not cover `<audio>` element synchronization. That contract is `src/pages/Canvas/audioSync.ts` and `src/pages/Canvas/audioSync.test.tsx`: stop pauses and rewinds, seek and a hidden current card move `currentTime` to the monitor offset, a source with no audio stops the outgoing element, and a new source waits for `loadedmetadata` before playing. Also excludes `Progress.tsx` interval percentage rendering, action insertion/deletion/reordering/sweep, mid-play `ActionCardForm` duration edits, `deleteAll` popover flow, real browser layout/CSS, and Firestore persistence.
 
 ## Baseline Findings Status at `71d3f56`
 

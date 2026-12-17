@@ -689,4 +689,46 @@ describe('StoryMonitor playback adapter', () => {
       logEventSpy.mock.calls.filter(([e]) => e.type === 'completeStory'),
     ).toHaveLength(0);
   });
+
+  it('publishes the audio offset for seek, stop, and a hidden current card', () => {
+    const clock = createClock(10000);
+    jest.spyOn(analytics, 'logEvent').mockImplementation(() => {});
+    const story = makeStory('s1', [1000, 2000, 3000]);
+    const harness = setupPlayback(story);
+    const cards = () => harness.container.querySelectorAll('.action-card');
+
+    fireEvent.click(cards()[1]);
+    expect(liftedStore.getState().currentStateIndex).toBe(2);
+    expect(harness.getState().totalElapsedTime).toBe(1000);
+
+    fireEvent.click(harness.getPlayButton());
+    expect(harness.getState().isPlaying).toBe(true);
+    clock.advance(250);
+    fireEvent.click(harness.getStopButton());
+    expect(harness.getState().isPlaying).toBe(false);
+    expect(harness.getState().elapsedTime).toBe(initialElapsedTime);
+    expect(harness.getState().totalElapsedTime).toBe(initialElapsedTime);
+
+    fireEvent.click(cards()[2]);
+    expect(harness.getState().totalElapsedTime).toBe(3000);
+    const toggle = cards()[2].querySelector('[title="Toggle visibility"]');
+    expect(toggle).not.toBeNull();
+    fireEvent.click(toggle as Element);
+
+    expect(liftedStore.getState().currentStateIndex).toBe(2);
+    expect(harness.getState().isPlaying).toBe(false);
+    expect(harness.getState().totalElapsedTime).toBe(1000);
+
+    fireEvent.click(toggle as Element);
+    fireEvent.click(cards()[0]);
+    expect(harness.getState().totalElapsedTime).toBe(0);
+    fireEvent.click(harness.getPlayButton());
+    const hideFirst = cards()[0].querySelector('[title="Toggle visibility"]');
+    fireEvent.click(hideFirst as Element);
+    clock.advance(0);
+
+    expect(liftedStore.getState().currentStateIndex).toBe(2);
+    expect(harness.getState().isPlaying).toBe(true);
+    expect(harness.getState().totalElapsedTime).toBe(1000);
+  });
 });

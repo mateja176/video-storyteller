@@ -127,6 +127,7 @@ import {
 import { v4 } from 'uuid';
 import Audio from './Audio';
 import { AudioElement } from './AudioBlock';
+import { useStoryAudio } from './audioSync';
 import {
   CanvasContext,
   initialElapsedTime,
@@ -148,6 +149,7 @@ import {
   createUpdateMove,
   createUpdateResize,
   initialTransformState,
+  selectAudioId,
   selectAudioSrc,
   selectBlockStates,
   selectTransform,
@@ -592,27 +594,21 @@ const Canvas: React.FC<CanvasProps> = ({
 
   const [audioElement, setAudioElement] = React.useState<AudioElement>(null);
 
-  React.useEffect(() => {
-    if (audioElement) {
-      if (isPlaying) {
-        audioElement.play();
-      } else {
-        audioElement.pause();
-        // * when stopping set currentTime to 0
-        if (elapsedTime < 0) {
-          audioElement.currentTime = 0; // eslint-disable-line
-        }
-      }
-    }
-  }, [audioElement, isPlaying, elapsedTime]);
-
   const [totalElapsedTime, setTotalElapsedTime] = React.useState(-1);
 
-  React.useEffect(() => {
-    if (audioElement) {
-      audioElement.currentTime = totalElapsedTime / 1000; // eslint-disable-line
-    }
-  }, [totalElapsedTime, audioElement]);
+  const selectedAudioId = useSelector(selectAudioId);
+
+  const audibleElement =
+    audioElement && selectedAudioId && audioElement.id === selectedAudioId
+      ? audioElement
+      : null;
+
+  useStoryAudio({
+    element: audibleElement,
+    isPlaying,
+    elapsedTime,
+    positionMs: totalElapsedTime,
+  });
 
   const audioSrc = useSelector(selectAudioSrc);
 
