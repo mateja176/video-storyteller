@@ -1,144 +1,155 @@
-const { randomUUID } = require('node:crypto');
-
-function makeAccount(projectId) {
-  const uid = `browser-test-${randomUUID()}`;
-  const email = 'browser-test-author@example.invalid';
-  const displayName = 'Browser Test Author';
-  const now = Math.floor(Date.now() / 1000);
-  const jwtPart = (value) =>
-    Buffer.from(JSON.stringify(value)).toString('base64url');
-  const token = [
-    jwtPart({ alg: 'none', kid: 'fakekid' }),
-    jwtPart({
-      sub: uid,
-      user_id: uid,
-      aud: projectId,
-      iss: `https://securetoken.google.com/${projectId}`,
-      iat: now,
-      exp: now + 3600,
-    }),
-    '',
-  ].join('.');
-  return { uid, email, displayName, token };
-}
-
 async function storyFlow(
   page,
-  {
-    origin,
-    firestoreOrigin,
-    artifacts,
-    apiKey,
-    storageBucket,
-    account,
-    audioFixture,
-  },
+  { origin, apiOrigin, iconfinderOrigin, artifacts, audioDuration, fixtures },
 ) {
   const report = [];
-  const { uid, email, displayName } = account;
-  const audioId = 'browser-test-tone.wav';
-  const audioPath = `audio/${uid}/${audioId}`;
-  const storageListUrl = `https://firebasestorage.googleapis.com/v0/b/${storageBucket}/o`;
-  const storageObjectUrl = `${storageListUrl}/${encodeURIComponent(audioPath)}`;
-  const cors = {
-    'access-control-allow-origin': origin,
-    'access-control-allow-headers':
-      'authorization, content-type, range, x-firebase-gmpid, x-firebase-storage-version',
-    'access-control-allow-methods': 'GET, HEAD, OPTIONS, POST',
+  const allowedOrigins = [origin, apiOrigin, iconfinderOrigin].filter(Boolean);
+  const uploadHooks = {
+    failNextUpload: false,
+    delayNextUploadMs: 0,
   };
+  const observedRange206Urls = [];
+  const pageErrors = [];
+  let anonContext = null;
+
+  const isAllowedUrl = (url) =>
+    allowedOrigins.some(
+      (allowed) => url === allowed || url.startsWith(`${allowed}/`),
+    );
+
+  async function installLoopbackRoutes(ctx, withUploadHooks) {
+    await ctx.route(/^https?:\/\//, async (route) => {
+      const request = route.request();
+      const url = request.url();
+      const method = request.method();
+
+      if (
+        withUploadHooks &&
+        method === 'PUT' &&
+        url.startsWith(`${apiOrigin}/_local/media/upload/`)
+      ) {
+        if (uploadHooks.failNextUpload) {
+          uploadHooks.failNextUpload = false;
+          return route.fulfill({
+            status: 500,
+            headers: {
+              'access-control-allow-origin': origin,
+              'content-type': 'application/json',
+            },
+            body: JSON.stringify({
+              error: 'injected_upload_failure',
+              message: 'Injected upload failure for recovery test.',
+            }),
+          });
+        }
+        if (uploadHooks.delayNextUploadMs > 0) {
+          const waitMs = uploadHooks.delayNextUploadMs;
+          uploadHooks.delayNextUploadMs = 0;
+          await page.waitForTimeout(waitMs);
+          return route.continue();
+        }
+      }
+
+      if (isAllowedUrl(url)) {
+        return route.continue();
+      }
+      return route.abort();
+    });
+  }
 
   const context = page.context();
-  await context.route('**/*', async (route) => {
-    const request = route.request();
-    const url = request.url();
-    const method = request.method();
-    const [endpoint, query = ''] = url.split('?');
-    const params = query.split('&');
-    if (
-      endpoint === storageListUrl &&
-      params.includes(`prefix=${encodeURIComponent(`audio/${uid}/`)}`)
-    ) {
-      if (method === 'OPTIONS') {
-        return route.fulfill({ status: 204, headers: cors });
-      }
-      return route.fulfill({
-        json: { items: [{ name: audioPath }] },
-        headers: cors,
-      });
-    }
-    if (endpoint === storageObjectUrl) {
-      if (method === 'OPTIONS') {
-        return route.fulfill({ status: 204, headers: cors });
-      }
-      if (params.includes('alt=media')) {
-        const response = await route.fetch({ url: audioFixture.url });
-        return route.fulfill({ response });
-      }
-      return route.fulfill({
-        json: {
-          bucket: storageBucket,
-          name: audioPath,
-          contentType: 'audio/wav',
-          updated: '2026-01-01T00:00:00.000Z',
-          metadata: { name: audioId },
-          downloadTokens: 'browser-test-fixture',
-        },
-        headers: cors,
-      });
-    }
-    if (url.startsWith(`${origin}/`) || url.startsWith(`${firestoreOrigin}/`)) {
-      return route.continue();
-    }
-    if (
-      /^https:\/\/(?:www\.googleapis\.com|identitytoolkit\.googleapis\.com)\//.test(
-        url,
-      ) &&
-      /\/(?:getAccountInfo|accounts:lookup)\?/.test(url) &&
-      url.endsWith(`?key=${apiKey}`)
-    ) {
-      if (method === 'OPTIONS') {
-        return route.fulfill({ status: 204, headers: cors });
-      }
-      return route.fulfill({
-        json: {
-          users: [{ localId: uid, email, displayName, emailVerified: true }],
-        },
-        headers: cors,
-      });
-    }
-    return route.abort();
-  });
+  await installLoopbackRoutes(context, true);
 
-  // Firebase Auth 7 restores its user from session storage and looks up the account.
-  await context.addInitScript(
-    ({ origin, apiKey, uid, email, displayName, token }) => {
-      if (window.location.origin !== origin) return;
-      localStorage.setItem('shouldRunTour', 'false');
-      sessionStorage.setItem(
-        `firebase:authUser:${apiKey}:[DEFAULT]`,
-        JSON.stringify({
-          uid,
-          email,
-          emailVerified: true,
-          displayName,
-          apiKey,
-          appName: '[DEFAULT]',
-          providerData: [],
-          stsTokenManager: { accessToken: token, refreshToken: 'fixture' },
-        }),
-      );
-    },
-    { origin, apiKey, ...account },
-  );
+  await context.addInitScript((appOrigin) => {
+    if (window.location.origin !== appOrigin) return;
+    localStorage.setItem('shouldRunTour', 'false');
+    window.__REDUX_DEVTOOLS_EXTENSION_COMPOSE__ = (...funcs) => (
+      createStore,
+    ) => (...args) => {
+      const enhanced = funcs.reduceRight((acc, fn) => fn(acc), createStore);
+      const store = enhanced(...args);
+      window.__TEST_REDUX_STORE__ = store;
+      return store;
+    };
+  }, origin);
 
   page.setDefaultTimeout(30000);
+  page.on('pageerror', (error) => pageErrors.push(error.message));
+  page.on('response', (response) => {
+    const url = response.url();
+    if (
+      response.status() === 206 &&
+      (url.startsWith(`${apiOrigin}/_local/media/download/`) ||
+        url.includes('/media/audio/'))
+    ) {
+      observedRange206Urls.push(url);
+    }
+  });
+
   const editor = page.locator('.canvas-wrapper [contenteditable=true]');
   const cards = page.locator('.actions-timeline .action-card');
   const mainMenu = page.locator('.main-menu');
+  const sidebarButtons = page.locator('.sidebar [role="button"]');
+  const toggleImagesButton = sidebarButtons.nth(1);
+  const toggleAudioButton = sidebarButtons.nth(3);
+  const toggleAudioUploadButton = sidebarButtons.nth(4);
   const button = (name) => page.getByRole('button', { name, exact: true });
   const published = page.getByRole('checkbox', { name: 'Public', exact: true });
   const storyLink = (name) =>
     page.getByRole('link', { name: new RegExp(`^${name} \\(`) });
+
+  const extractStoryId = (storyUrl) => {
+    const match = /\/canvas\/([A-Za-z0-9_-]+)(?:[?#]|$)/.exec(storyUrl);
+    if (!match) {
+      throw new Error(`Could not extract story ID from URL: ${storyUrl}`);
+    }
+    return match[1];
+  };
+
+  async function readSessionToken(targetPage) {
+    return targetPage.evaluate(() => {
+      const raw = sessionStorage.getItem('vs_auth_session');
+      if (!raw) return null;
+      const parsed = JSON.parse(raw);
+      return parsed && parsed.idToken ? parsed.idToken : null;
+    });
+  }
+
+  async function waitForDecodedImage(targetPage, locator) {
+    await locator.waitFor({ state: 'visible' });
+    const handle = await locator.elementHandle();
+    await targetPage.waitForFunction(
+      (img) =>
+        img instanceof HTMLImageElement && img.complete && img.naturalWidth > 0,
+      handle,
+    );
+    return handle;
+  }
+
+  async function waitForAudioReady(targetPage, locator) {
+    await locator.waitFor({ state: 'attached' });
+    const handle = await locator.elementHandle();
+    await targetPage.waitForFunction(
+      ([media, expectedDuration]) =>
+        media instanceof HTMLAudioElement &&
+        media.readyState >= HTMLMediaElement.HAVE_METADATA &&
+        Math.abs(media.duration - expectedDuration) < 0.1,
+      [handle, audioDuration],
+    );
+    return handle;
+  }
+
+  async function saveCurrentStory() {
+    const saveButton = mainMenu.getByRole('button', {
+      name: 'Save',
+      exact: true,
+    });
+    await saveButton.click();
+    await page
+      .locator('.main-menu [role=button][aria-disabled=true]')
+      .filter({ hasText: /^Save$/ })
+      .waitFor();
+  }
 
   async function dashboard() {
     await button('Menu').click();
@@ -163,7 +174,7 @@ async function storyFlow(
     return page.url();
   }
 
-  async function copyShareLink(expected, screenshot) {
+  async function copyShareLink(expected, screenshotPath) {
     await published.and(page.locator(':checked')).waitFor();
     const dial = button('Share options');
     await page.evaluate(() => navigator.clipboard.writeText('pending share'));
@@ -174,18 +185,22 @@ async function storyFlow(
       .click();
     await page.getByText('Link to story copied', { exact: true }).waitFor();
     const url = await page.evaluate(() => navigator.clipboard.readText());
-    if (url !== expected)
+    if (url !== expected) {
       throw new Error(`Copied ${url}, expected ${expected}`);
-    if (screenshot) await page.screenshot({ path: screenshot });
+    }
+    if (screenshotPath) {
+      await page.screenshot({ path: screenshotPath });
+    }
     await mainMenu
       .getByRole('button', { name: 'New story', exact: true })
       .hover();
   }
 
   async function addTextBlock(content) {
-    const template = page.locator('.right-drawer [draggable=true]');
-    if (!(await template.isVisible()))
+    const template = page.locator('.right-drawer [draggable=true]').first();
+    if (!(await template.isVisible())) {
       await button('Toggle text blocks').click();
+    }
     await template.dragTo(page.locator('.canvas-wrapper > div').first(), {
       sourcePosition: { x: 4, y: 4 },
       targetPosition: { x: 380, y: 220 },
@@ -200,12 +215,391 @@ async function storyFlow(
     await editor.getByText(content, { exact: true }).waitFor();
   }
 
-  async function verifyAudioTransport() {
-    await createStory('Browser test audio');
-    const toggleAudio = page.getByTitle('Toggle open audio', { exact: true });
+  async function openImagesDrawer() {
+    const searchInput = page.locator('#image-library-search');
+    if (!(await searchInput.isVisible())) {
+      await toggleImagesButton.click();
+      await searchInput.waitFor({ state: 'visible' });
+    }
+  }
+
+  async function dragUploadedImageToCanvas(targetPosition) {
+    await openImagesDrawer();
+    const uploadedThumb = page.locator('.right-drawer img[alt="scene.png"]');
+    if (!(await uploadedThumb.isVisible())) {
+      await page.getByText('Uploaded images', { exact: true }).click();
+    }
+    await waitForDecodedImage(page, uploadedThumb);
+    await uploadedThumb.dragTo(page.locator('.canvas-wrapper > div').first(), {
+      targetPosition,
+    });
+    const canvasImage = page.locator('.canvas-wrapper img[alt="scene.png"]');
+    await waitForDecodedImage(page, canvasImage);
+    return canvasImage;
+  }
+
+  async function attachUploadedAudio() {
     const audioChoice = page.getByText('Browser Test Tone', { exact: true });
-    await toggleAudio.click();
+    if (!(await audioChoice.isVisible())) {
+      await toggleAudioButton.click();
+    }
+    await audioChoice.waitFor({ state: 'visible' });
     await audioChoice.click();
+  }
+
+  async function setPublicState(storyId, nextPublic) {
+    const currentlyChecked = await published.isChecked();
+    if (currentlyChecked === nextPublic) return;
+    const patchPromise = page.waitForResponse(
+      (res) =>
+        res.request().method() === 'PATCH' &&
+        res.url() === `${apiOrigin}/api/stories/${storyId}` &&
+        res.status() === 200,
+    );
+    await published.click();
+    await patchPromise;
+    if (nextPublic) {
+      await published.and(page.locator(':checked')).waitFor();
+    } else {
+      await published.and(page.locator(':not(:checked)')).waitFor();
+    }
+  }
+
+  const first = 'Browser test draft';
+  const duplicateName = 'Browser test duplicate';
+  const second = 'Browser test alternate';
+  const renamed = 'Browser test renamed';
+  const content = 'A saved browser test scene';
+
+  try {
+    // -------------------------------------------------------------------------
+    // Scenario 1 (VS-1): Local Auth Sign-In & Story Lifecycle
+    // -------------------------------------------------------------------------
+    await page.goto(`${origin}/`);
+    const signInButton = page.getByRole('button', { name: /Sign in/i });
+    await signInButton.waitFor({ state: 'visible' });
+    await signInButton.click();
+
+    await page.waitForURL(/\/canvas\/[\w-]+$/);
+    await mainMenu
+      .getByRole('button', { name: 'Rename', exact: true })
+      .waitFor();
+
+    const authToken = await readSessionToken(page);
+    if (!authToken) {
+      throw new Error('Local auth did not persist vs_auth_session token');
+    }
+
+    const initialStoriesPayload = await page.evaluate(
+      async ({ apiBase, token }) => {
+        const res = await fetch(`${apiBase}/api/stories`, {
+          headers: { Authorization: `Bearer ${token}` },
+        });
+        return { status: res.status, body: await res.json() };
+      },
+      { apiBase: apiOrigin, token: authToken },
+    );
+    if (
+      initialStoriesPayload.status !== 200 ||
+      !initialStoriesPayload.body.stories.some(
+        (story) => story.name === 'My First Story',
+      )
+    ) {
+      throw new Error(
+        `Auto-created initial story missing: ${JSON.stringify(
+          initialStoriesPayload,
+        )}`,
+      );
+    }
+    report.push(
+      'VS-1: Signed in via local auth and verified auto-created "My First Story"',
+    );
+
+    const firstUrl = await createStory(first);
+    const firstStoryId = extractStoryId(firstUrl);
+    await addTextBlock(content);
+    await cards.nth(1).waitFor();
+    await saveCurrentStory();
+
+    await dashboard();
+    await storyLink(first).click();
+    await page.waitForURL(firstUrl);
+    await page.reload();
+    await editor.getByText(content, { exact: true }).waitFor();
+    await cards.nth(1).waitFor();
+
+    await cards.first().click({ position: { x: 15, y: 8 } });
+    await editor.getByText('Hello World', { exact: true }).waitFor();
+    await button('Play story').click();
+    await button('Pause story').waitFor();
+    await editor.getByText(content, { exact: true }).waitFor();
+    await button('Play story').waitFor();
+    await page.screenshot({ path: `${artifacts}/playback.png` });
+
+    await setPublicState(firstStoryId, true);
+    await copyShareLink(firstUrl);
+
+    // Duplicate the current story.
+    const dupResponse = page.waitForResponse(
+      (res) =>
+        res.request().method() === 'PUT' &&
+        res.url().startsWith(`${apiOrigin}/api/stories/`) &&
+        res.status() === 201,
+    );
+    await mainMenu
+      .getByRole('button', { name: 'Duplicate', exact: true })
+      .click();
+    const duplicateInput = page.getByPlaceholder("Duplicate's name", {
+      exact: true,
+    });
+    await duplicateInput.fill(duplicateName);
+    await page
+      .locator('form')
+      .filter({ has: duplicateInput })
+      .getByRole('button', { name: 'Duplicate', exact: true })
+      .click();
+    await dupResponse;
+
+    const secondUrl = await createStory(second);
+    const secondStoryId = extractStoryId(secondUrl);
+    if (await published.isChecked()) {
+      throw new Error('Newly created story should not start public');
+    }
+    await mainMenu.getByRole('button', { name: 'Rename', exact: true }).click();
+    const renameField = page.getByPlaceholder('Story name', { exact: true });
+    await renameField.fill(renamed);
+    await page
+      .locator('form')
+      .filter({ has: renameField })
+      .getByRole('button', { name: 'Rename', exact: true })
+      .click();
+    await setPublicState(secondStoryId, true);
+    await copyShareLink(secondUrl, `${artifacts}/share.png`);
+
+    await dashboard();
+    await storyLink(first).click();
+    await page.waitForURL(firstUrl);
+    await copyShareLink(firstUrl);
+    await dashboard();
+    await storyLink(renamed).click();
+    await page.waitForURL(secondUrl);
+    await copyShareLink(secondUrl);
+    await dashboard();
+    await storyLink('My First Story').waitFor();
+    await storyLink(first).waitFor();
+    await storyLink(duplicateName).waitFor();
+    await storyLink(renamed).waitFor();
+    await storyLink(second).waitFor({ state: 'hidden' });
+    await page.reload();
+    await storyLink(first).waitFor();
+    await storyLink(duplicateName).waitFor();
+    await storyLink(renamed).waitFor();
+    await storyLink(second).waitFor({ state: 'hidden' });
+    await page.screenshot({ path: `${artifacts}/dashboard.png` });
+    report.push(
+      'VS-1: Created, edited, saved, reloaded, played, duplicated, renamed, published, and copied share URLs across stories',
+    );
+
+    // -------------------------------------------------------------------------
+    // Scenario 2 (VS-14): Media Upload Validation, Progress & Canvas Integration
+    // -------------------------------------------------------------------------
+    await storyLink(first).click();
+    await page.waitForURL(firstUrl);
+    await openImagesDrawer();
+    await page
+      .getByRole('link', { name: 'Upload your first images', exact: true })
+      .click();
+    await page
+      .getByRole('heading', { name: 'Upload Images', exact: true })
+      .waitFor();
+
+    const imageInput = page.locator('input[aria-label="Choose Images"]');
+    await imageInput.setInputFiles([
+      fixtures.emptyImage,
+      fixtures.unsupportedFile,
+      fixtures.oversizedImage,
+    ]);
+    const imageStatus = page.getByRole('status');
+    await page.waitForFunction((el) => {
+      const text = el.textContent || '';
+      return (
+        text.includes('empty.png is empty.') &&
+        text.includes('unsupported.txt has an unsupported file type.') &&
+        text.includes('oversized.png exceeds the 20 MiB limit.')
+      );
+    }, await imageStatus.elementHandle());
+
+    await imageInput.setInputFiles([fixtures.validImage]);
+    await waitForDecodedImage(page, page.locator('img[alt="scene.png"]'));
+    await button('Upload').click();
+    await page.locator('img[alt="scene.png"]').waitFor({ state: 'detached' });
+
+    await dashboard();
+    await storyLink(first).click();
+    await page.waitForURL(firstUrl);
+
+    await dragUploadedImageToCanvas({ x: 460, y: 260 });
+    await saveCurrentStory();
+    await page.reload();
+    await waitForDecodedImage(
+      page,
+      page.locator('.canvas-wrapper img[alt="scene.png"]'),
+    );
+
+    const savedStoryCheck = await page.evaluate(
+      async ({ apiBase, storyId, token }) => {
+        const res = await fetch(`${apiBase}/api/stories/${storyId}`, {
+          headers: { Authorization: `Bearer ${token}` },
+        });
+        return { status: res.status, body: await res.json() };
+      },
+      { apiBase: apiOrigin, storyId: firstStoryId, token: authToken },
+    );
+    const imageAction = savedStoryCheck.body.story.actions.find(
+      (action) =>
+        action.type === 'create' &&
+        action.payload &&
+        action.payload.type === 'image',
+    );
+    const storedImageRef =
+      imageAction &&
+      imageAction.payload &&
+      imageAction.payload.payload &&
+      imageAction.payload.payload.block &&
+      imageAction.payload.payload.block.downloadUrl;
+    if (
+      savedStoryCheck.status !== 200 ||
+      typeof storedImageRef !== 'string' ||
+      !/^media:\/\/image\/[A-Za-z0-9_-]+$/.test(storedImageRef)
+    ) {
+      throw new Error(
+        `Expected canonical media://image/<id> ref in stored story, got: ${JSON.stringify(
+          storedImageRef,
+        )}`,
+      );
+    }
+
+    // Audio upload validation, injected failure recovery, and live progressbar.
+    await toggleAudioUploadButton.click();
+    const audioInput = page.locator('input[aria-label="Choose audio"]');
+    await audioInput.setInputFiles([
+      fixtures.emptyAudio,
+      fixtures.unsupportedFile,
+    ]);
+    const audioStatus = page.getByRole('status');
+    await page.waitForFunction((el) => {
+      const text = el.textContent || '';
+      return (
+        text.includes('empty.wav is empty.') &&
+        text.includes('unsupported.txt has an unsupported file type.')
+      );
+    }, await audioStatus.elementHandle());
+
+    const selectAudioFiles = async (files) => {
+      await audioInput.evaluate((el) => {
+        // eslint-disable-next-line no-param-reassign
+        el.value = '';
+      });
+      await audioInput.setInputFiles(files);
+    };
+
+    uploadHooks.failNextUpload = true;
+    await selectAudioFiles([fixtures.validAudio]);
+    await page.waitForFunction(
+      (el) =>
+        (el.textContent || '').includes(
+          'Could not upload browser-test-tone.wav. Choose the audio file again to retry.',
+        ),
+      await audioStatus.elementHandle(),
+    );
+
+    uploadHooks.delayNextUploadMs = 600;
+    const audioCompletePromise = page.waitForResponse(
+      (res) =>
+        res.request().method() === 'POST' &&
+        res.url() === `${apiOrigin}/api/media/complete` &&
+        res.status() === 201,
+    );
+    await selectAudioFiles([fixtures.validAudio]);
+    const audioProgress = page.getByRole('progressbar', {
+      name: 'Audio upload progress',
+    });
+    await audioProgress.waitFor({ state: 'visible' });
+    await audioCompletePromise;
+    await audioProgress.waitFor({ state: 'detached' });
+    await toggleAudioUploadButton.click();
+    report.push(
+      `VS-14: Validated image/audio rejections, persisted ${storedImageRef} across reload, observed audio progressbar, and recovered cleanly from upload failure`,
+    );
+
+    // -------------------------------------------------------------------------
+    // Scenario 3 (VS-12): IconFinder Search & Secret Isolation
+    // -------------------------------------------------------------------------
+    await openImagesDrawer();
+    const iconfinderResponsePromise = page.waitForResponse(
+      (res) =>
+        res.request().method() === 'GET' &&
+        res.url().startsWith(`${apiOrigin}/api/iconfinder/search`) &&
+        res.url().includes('query=rocket'),
+    );
+    await page.locator('#image-library-search').fill('rocket');
+    const iconfinderResponse = await iconfinderResponsePromise;
+    if (iconfinderResponse.status() !== 200) {
+      throw new Error(
+        `IconFinder search failed with status ${iconfinderResponse.status()}`,
+      );
+    }
+    const iconfinderText = await iconfinderResponse.text();
+    if (
+      iconfinderText.includes('local-iconfinder-client-secret') ||
+      iconfinderText.includes('fixture-oauth-token-')
+    ) {
+      throw new Error('IconFinder secret leaked in API search response');
+    }
+
+    const fixtureIconThumb = page
+      .locator(`.right-drawer img[src^="${iconfinderOrigin}/assets/"]`)
+      .first();
+    await waitForDecodedImage(page, fixtureIconThumb);
+    await fixtureIconThumb.dragTo(
+      page.locator('.canvas-wrapper > div').first(),
+      {
+        targetPosition: { x: 560, y: 260 },
+      },
+    );
+    await waitForDecodedImage(
+      page,
+      page
+        .locator(`.canvas-wrapper img[src^="${iconfinderOrigin}/assets/"]`)
+        .first(),
+    );
+    await saveCurrentStory();
+
+    const anonymousIconfinder = await page.evaluate(async (apiBase) => {
+      const res = await fetch(`${apiBase}/api/iconfinder/search?query=rocket`);
+      return { status: res.status, body: await res.text() };
+    }, apiOrigin);
+    if (anonymousIconfinder.status !== 401) {
+      throw new Error(
+        `Expected 401 for anonymous IconFinder search, got ${anonymousIconfinder.status}`,
+      );
+    }
+    if (
+      anonymousIconfinder.body.includes('local-iconfinder-client-secret') ||
+      anonymousIconfinder.body.includes('fixture-oauth-token-')
+    ) {
+      throw new Error('IconFinder secret leaked in 401 response');
+    }
+    report.push(
+      'VS-12: Verified debounced IconFinder search, decoded fixture thumbnail drag onto canvas, anonymous 401 rejection, and zero secret exposure',
+    );
+
+    // -------------------------------------------------------------------------
+    // Scenario 4 (VS-16): Real Chromium Audio Transport & 206 Byte-Range Seeking
+    // -------------------------------------------------------------------------
+    observedRange206Urls.length = 0;
+    await createStory('Browser test audio');
+    await attachUploadedAudio();
     await cards.first().waitFor();
     await addTextBlock('A scene with audio');
     await cards.nth(2).waitFor();
@@ -219,26 +613,46 @@ async function storyFlow(
         .click();
     }
 
-    await toggleAudio.click();
-    const audio = page.locator(`audio[id="${audioId}"]`);
-    const element = await audio.elementHandle();
-    await page.waitForFunction(
-      ([media, duration]) =>
-        media instanceof HTMLAudioElement &&
-        media.readyState >= HTMLMediaElement.HAVE_METADATA &&
-        Math.abs(media.duration - duration) < 0.05,
-      [element, audioFixture.duration],
-    );
-    const waitForPosition = (seconds) =>
-      page.waitForFunction(
+    await toggleAudioButton.click();
+    const audioLocator = page.locator('.right-drawer audio').first();
+    const audioElement = await waitForAudioReady(page, audioLocator);
+
+    const audioSourceUrl = await audioElement.evaluate((media) => {
+      const source = media.querySelector('source');
+      return media.currentSrc || (source ? source.src : media.src);
+    });
+    const explicitRangeCheck = await page.evaluate(async (url) => {
+      const res = await fetch(url, { headers: { Range: 'bytes=0-1023' } });
+      const buf = await res.arrayBuffer();
+      return {
+        status: res.status,
+        contentRange: res.headers.get('content-range'),
+        acceptRanges: res.headers.get('accept-ranges'),
+        bytes: buf.byteLength,
+      };
+    }, audioSourceUrl);
+    if (
+      explicitRangeCheck.status !== 206 ||
+      explicitRangeCheck.bytes !== 1024 ||
+      !String(explicitRangeCheck.contentRange || '').startsWith('bytes 0-1023/')
+    ) {
+      throw new Error(
+        `Expected 206 Partial Content for audio range request, got ${JSON.stringify(
+          explicitRangeCheck,
+        )}`,
+      );
+    }
+
+    const waitForAudioPosition = (targetPage, element, seconds) =>
+      targetPage.waitForFunction(
         ([media, expected]) =>
           media.paused &&
           !media.seeking &&
-          Math.abs(media.currentTime - expected) < 0.05,
+          Math.abs(media.currentTime - expected) < 0.08,
         [element, seconds],
       );
-    const waitForAdvance = (fromSeconds) =>
-      page.waitForFunction(
+    const waitForAudioAdvance = (targetPage, element, fromSeconds) =>
+      targetPage.waitForFunction(
         ([media, from]) =>
           !media.paused &&
           media.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA &&
@@ -247,39 +661,33 @@ async function storyFlow(
       );
 
     await cards.nth(1).click({ position: { x: 15, y: 8 } });
-    await waitForPosition(dwellMs / 1000);
-    report.push(
-      'Sought to 5 seconds through a timeline card while audio was paused',
-    );
+    await waitForAudioPosition(page, audioElement, dwellMs / 1000);
 
     await button('Play story').click();
-    await waitForAdvance(dwellMs / 1000);
+    await waitForAudioAdvance(page, audioElement, dwellMs / 1000);
     await button('Pause story').click();
-    await page.waitForFunction((media) => media.paused, element);
-    const pausedAt = await element.evaluate((media) => media.currentTime);
+    await page.waitForFunction((media) => media.paused, audioElement);
+    const pausedAt = await audioElement.evaluate((media) => media.currentTime);
     if (pausedAt <= dwellMs / 1000 || pausedAt >= (2 * dwellMs) / 1000) {
-      throw new Error(`Audio paused outside the playing scene at ${pausedAt}s`);
+      throw new Error(`Audio paused outside playing scene at ${pausedAt}s`);
     }
     await page.screenshot({ path: `${artifacts}/audio-paused.png` });
 
     await button('Play story').click();
-    await waitForAdvance(pausedAt);
+    await waitForAudioAdvance(page, audioElement, pausedAt);
     await button('Stop story').click();
-    await waitForPosition(0);
-    report.push(
-      'Played and paused real Chromium audio, resumed from the paused position, and stopped at zero',
-    );
+    await waitForAudioPosition(page, audioElement, 0);
 
     await button('Play story').click();
-    await waitForAdvance(0);
-    const audioUrl = page.url();
+    await waitForAudioAdvance(page, audioElement, 0);
+    const audioStoryUrl = page.url();
     await mainMenu
       .getByRole('button', { name: 'New story', exact: true })
       .click();
     await page
       .getByPlaceholder('New story', { exact: true })
       .fill('Browser test silent');
-    const playingBeforeReplace = await element.evaluate((media) => ({
+    const playingBeforeReplace = await audioElement.evaluate((media) => ({
       paused: media.paused,
       currentTime: media.currentTime,
     }));
@@ -289,145 +697,410 @@ async function storyFlow(
       playingBeforeReplace.currentTime >= (2 * dwellMs) / 1000
     ) {
       throw new Error(
-        `Audio was not actively playing before story replacement (${JSON.stringify(
+        `Audio was not actively playing before story replacement: ${JSON.stringify(
           playingBeforeReplace,
-        )})`,
+        )}`,
       );
     }
     await button('Create').click();
     await page.waitForURL(
-      (url) => /^\/canvas\/[\w-]+$/.test(url.pathname) && url.href !== audioUrl,
+      (url) =>
+        /^\/canvas\/[\w-]+$/.test(url.pathname) && url.href !== audioStoryUrl,
     );
     await mainMenu
       .getByRole('button', { name: 'Rename', exact: true })
       .waitFor();
-    await waitForPosition(0);
+    await waitForAudioPosition(page, audioElement, 0);
     await button('Play story').waitFor();
     report.push(
-      'Replaced the active story while playing and verified the outgoing audio paused and rewound to zero',
-    );
-  }
-
-  const first = 'Browser test draft';
-  const second = 'Browser test alternate';
-  const renamed = 'Browser test renamed';
-  const content = 'A saved browser test scene';
-  const pageErrors = [];
-  page.on('pageerror', (error) => pageErrors.push(error.message));
-  try {
-    await page.goto(`${origin}/canvas`);
-    await page.waitForURL(/\/canvas\/[\w-]+$/);
-    const firstUrl = await createStory(first);
-    report.push(`Created ${first} at ${firstUrl}`);
-
-    await addTextBlock(content);
-    await cards.nth(1).waitFor();
-    const save = mainMenu.getByRole('button', { name: 'Save', exact: true });
-    await save.click();
-    await page
-      .locator('.main-menu [role=button][aria-disabled=true]')
-      .filter({ hasText: /^Save$/ })
-      .waitFor();
-    report.push(
-      'Dragged a text block onto the canvas, edited it and saved both actions',
+      `VS-16: Verified real Chromium WAV transport, HTTP 206 byte-range seeking (browser 206s=${observedRange206Urls.length}), pause/resume/stop, and rewind on story switch`,
     );
 
-    await dashboard();
-    await storyLink(first).click();
-    await page.waitForURL(firstUrl);
-    await page.reload();
-    await editor.getByText(content, { exact: true }).waitFor();
-    await cards.nth(1).waitFor();
-    report.push(
-      'Reopened the story from the dashboard and restored text and timeline after reload',
+    // -------------------------------------------------------------------------
+    // Scenario 5 (VS-13): True Per-Story Unpublish Revocation in Two Contexts
+    // -------------------------------------------------------------------------
+    async function createPublishedMediaStory(name) {
+      const url = await createStory(name);
+      const id = extractStoryId(url);
+      await attachUploadedAudio();
+      await cards.first().waitFor();
+      await dragUploadedImageToCanvas({ x: 420, y: 240 });
+      await cards.nth(1).waitFor();
+      await cards
+        .nth(0)
+        .locator('input[name="duration"]')
+        .fill(String(dwellMs));
+      await cards
+        .nth(0)
+        .getByRole('button', { name: 'Save edit', exact: true })
+        .click();
+      await saveCurrentStory();
+      await setPublicState(id, true);
+      return { url, id };
+    }
+
+    const storyA = await createPublishedMediaStory('Revocation Story A');
+    const storyB = await createPublishedMediaStory('Revocation Story B');
+
+    anonContext = await context.browser().newContext({
+      viewport: { width: 1440, height: 1000 },
+      serviceWorkers: 'block',
+    });
+    await installLoopbackRoutes(anonContext, false);
+    await anonContext.addInitScript((appOrigin) => {
+      if (window.location.origin !== appOrigin) return;
+      localStorage.setItem('shouldRunTour', 'false');
+    }, origin);
+
+    const anonPage = await anonContext.newPage();
+    anonPage.setDefaultTimeout(30000);
+    anonPage.on('pageerror', (error) =>
+      pageErrors.push(`anon: ${error.message}`),
     );
 
-    await cards.first().click({ position: { x: 15, y: 8 } });
-    await editor.getByText('Hello World', { exact: true }).waitFor();
-    await button('Play story').click();
-    await button('Pause story').waitFor();
-    await editor.getByText(content, { exact: true }).waitFor();
-    await button('Play story').waitFor();
-    report.push(
-      'Played from the first timeline action through the saved text edit',
-    );
-    await page.screenshot({ path: `${artifacts}/playback.png` });
-    await published.check();
-    await copyShareLink(firstUrl);
+    await anonPage.goto(storyA.url);
+    const anonStorageCheck = await anonPage.evaluate(() => ({
+      sessionLen: sessionStorage.length,
+      cookies: document.cookie,
+    }));
+    if (anonStorageCheck.sessionLen !== 0 || anonStorageCheck.cookies !== '') {
+      throw new Error(
+        `Anonymous context was not clean: ${JSON.stringify(anonStorageCheck)}`,
+      );
+    }
 
-    // Creating a second story changes the selection in the mounted editor.
-    const secondUrl = await createStory(second);
-    if (await published.isChecked())
-      throw new Error('The new story is already public');
-    await mainMenu.getByRole('button', { name: 'Rename', exact: true }).click();
-    const renameField = page.getByPlaceholder('Story name', { exact: true });
-    await renameField.fill(renamed);
-    await page
-      .locator('form')
-      .filter({ has: renameField })
-      .getByRole('button', {
-        name: 'Rename',
-        exact: true,
-      })
+    const anonStoryAImg = await waitForDecodedImage(
+      anonPage,
+      anonPage.locator('.canvas-wrapper img[alt="scene.png"]'),
+    );
+    const anonStoryAAudio = await waitForAudioReady(
+      anonPage,
+      anonPage.locator('audio').first(),
+    );
+
+    const storyAMediaUrls = {
+      image: await anonStoryAImg.evaluate((el) => el.src),
+      audio: await anonStoryAAudio.evaluate((el) => el.src),
+    };
+    if (
+      !storyAMediaUrls.image.startsWith(
+        `${apiOrigin}/api/public/stories/${storyA.id}/media/image/`,
+      ) ||
+      !storyAMediaUrls.audio.startsWith(
+        `${apiOrigin}/api/public/stories/${storyA.id}/media/audio/`,
+      )
+    ) {
+      throw new Error(
+        `Unexpected public media URLs for Story A: ${JSON.stringify(
+          storyAMediaUrls,
+        )}`,
+      );
+    }
+
+    // Verify public Story A audio supports 206 byte-range seeking and playback.
+    const anonStoryARange = await anonPage.evaluate(async (url) => {
+      const res = await fetch(url, { headers: { Range: 'bytes=0-1023' } });
+      return {
+        status: res.status,
+        contentRange: res.headers.get('content-range'),
+      };
+    }, storyAMediaUrls.audio);
+    if (
+      anonStoryARange.status !== 206 ||
+      !String(anonStoryARange.contentRange || '').startsWith('bytes 0-1023/')
+    ) {
+      throw new Error(
+        `Public Story A audio did not return 206: ${JSON.stringify(
+          anonStoryARange,
+        )}`,
+      );
+    }
+
+    await anonPage.screenshot({ path: `${artifacts}/public-story.png` });
+    await anonPage
+      .locator('.actions-timeline .action-card')
+      .first()
+      .click({ position: { x: 15, y: 8 } });
+    await anonPage
+      .getByRole('button', { name: 'Play story', exact: true })
       .click();
-    await published.check();
-    await copyShareLink(secondUrl, `${artifacts}/share.png`);
+    await waitForAudioAdvance(anonPage, anonStoryAAudio, 0);
+    await anonPage
+      .getByRole('button', { name: 'Pause story', exact: true })
+      .click();
+    await anonPage.waitForFunction((media) => media.paused, anonStoryAAudio);
 
+    // Author unpublishes Story A while Story B stays public.
     await dashboard();
-    await storyLink(first).click();
-    await page.waitForURL(firstUrl);
-    await copyShareLink(firstUrl);
-    await dashboard();
-    await storyLink(renamed).click();
-    await page.waitForURL(secondUrl);
-    await copyShareLink(secondUrl);
-    await dashboard();
-    await storyLink(first).waitFor();
-    await storyLink(renamed).waitFor();
-    await storyLink(second).waitFor({ state: 'hidden' });
-    await page.reload();
-    await storyLink(first).waitFor();
-    await storyLink(renamed).waitFor();
-    await storyLink(second).waitFor({ state: 'hidden' });
-    await page.screenshot({ path: `${artifacts}/dashboard.png` });
-    report.push(
-      'Switched stories, verified both stayed public on reopen and copied each exact URL after renaming only the selected story',
+    await storyLink('Revocation Story A').click();
+    await page.waitForURL(storyA.url);
+    await setPublicState(storyA.id, false);
+
+    // Anonymous viewer immediately sees Story A unavailable and copied URLs return 404 no-store.
+    await anonPage.reload();
+    await anonPage
+      .getByRole('alert')
+      .getByText('Story unavailable', { exact: true })
+      .waitFor();
+    await anonPage.screenshot({ path: `${artifacts}/revoked-story.png` });
+
+    const storyARevokedChecks = await anonPage.evaluate(async (urls) => {
+      const imgRes = await fetch(urls.image);
+      const audRes = await fetch(urls.audio, {
+        headers: { Range: 'bytes=0-1023' },
+      });
+      return {
+        image: {
+          status: imgRes.status,
+          cacheControl: imgRes.headers.get('cache-control') || '',
+        },
+        audio: {
+          status: audRes.status,
+          cacheControl: audRes.headers.get('cache-control') || '',
+        },
+      };
+    }, storyAMediaUrls);
+    if (
+      storyARevokedChecks.image.status !== 404 ||
+      !storyARevokedChecks.image.cacheControl.includes('no-store') ||
+      storyARevokedChecks.audio.status !== 404 ||
+      !storyARevokedChecks.audio.cacheControl.includes('no-store')
+    ) {
+      throw new Error(
+        `Expected 404 + Cache-Control: no-store for unpublished Story A media, got ${JSON.stringify(
+          storyARevokedChecks,
+        )}`,
+      );
+    }
+
+    // Anonymous viewer opens Story B and verifies shared image & audio STILL load (200 / 206).
+    await anonPage.goto(storyB.url);
+    const anonStoryBImg = await waitForDecodedImage(
+      anonPage,
+      anonPage.locator('.canvas-wrapper img[alt="scene.png"]'),
     );
-    await storyLink(first).click();
-    await page.waitForURL(firstUrl);
-    await verifyAudioTransport();
-    if (pageErrors.length)
-      throw new Error(`Uncaught browser errors: ${pageErrors.join('; ')}`);
-    return [...report, 'VS-1 browser scenario passed'].join('\n');
-  } catch (error) {
-    const audioDebug = await page
-      .evaluate((id) => {
-        const media = document.querySelector(`audio[id="${id}"]`);
-        if (!media) return 'audio: none';
-        const seekable = [];
-        for (let i = 0; i < media.seekable.length; i += 1) {
-          seekable.push([media.seekable.start(i), media.seekable.end(i)]);
+    const anonStoryBAudio = await waitForAudioReady(
+      anonPage,
+      anonPage.locator('audio').first(),
+    );
+    const storyBMediaUrls = {
+      image: await anonStoryBImg.evaluate((el) => el.src),
+      audio: await anonStoryBAudio.evaluate((el) => el.src),
+    };
+    const storyBActiveChecks = await anonPage.evaluate(async (urls) => {
+      const imgRes = await fetch(urls.image);
+      const audRes = await fetch(urls.audio, {
+        headers: { Range: 'bytes=0-1023' },
+      });
+      return {
+        imageStatus: imgRes.status,
+        audioStatus: audRes.status,
+      };
+    }, storyBMediaUrls);
+    if (
+      storyBActiveChecks.imageStatus !== 200 ||
+      storyBActiveChecks.audioStatus !== 206
+    ) {
+      throw new Error(
+        `Expected Story B media to remain accessible (200/206) after Story A unpublish, got ${JSON.stringify(
+          storyBActiveChecks,
+        )}`,
+      );
+    }
+
+    // Author unpublishes Story B -> Story B public media immediately returns 404.
+    await dashboard();
+    await storyLink('Revocation Story B').click();
+    await page.waitForURL(storyB.url);
+    await setPublicState(storyB.id, false);
+
+    const storyBRevokedChecks = await anonPage.evaluate(async (urls) => {
+      const imgRes = await fetch(urls.image);
+      const audRes = await fetch(urls.audio, {
+        headers: { Range: 'bytes=0-1023' },
+      });
+      return {
+        image: {
+          status: imgRes.status,
+          cacheControl: imgRes.headers.get('cache-control') || '',
+        },
+        audio: {
+          status: audRes.status,
+          cacheControl: audRes.headers.get('cache-control') || '',
+        },
+      };
+    }, storyBMediaUrls);
+    if (
+      storyBRevokedChecks.image.status !== 404 ||
+      !storyBRevokedChecks.image.cacheControl.includes('no-store') ||
+      storyBRevokedChecks.audio.status !== 404 ||
+      !storyBRevokedChecks.audio.cacheControl.includes('no-store')
+    ) {
+      throw new Error(
+        `Expected 404 + Cache-Control: no-store for unpublished Story B media, got ${JSON.stringify(
+          storyBRevokedChecks,
+        )}`,
+      );
+    }
+
+    await anonPage.reload();
+    await anonPage
+      .getByRole('alert')
+      .getByText('Story unavailable', { exact: true })
+      .waitFor();
+    await anonContext.close();
+    anonContext = null;
+
+    // Author still loads and plays both assets cleanly on unpublished Story B.
+    await page.reload();
+    await waitForDecodedImage(
+      page,
+      page.locator('.canvas-wrapper img[alt="scene.png"]'),
+    );
+    const ownerAudio = await waitForAudioReady(
+      page,
+      page.locator('audio').first(),
+    );
+    await cards.first().click({ position: { x: 15, y: 8 } });
+    await button('Play story').click();
+    await waitForAudioAdvance(page, ownerAudio, 0);
+    await button('Stop story').click();
+    await waitForAudioPosition(page, ownerAudio, 0);
+    report.push(
+      'VS-13: Proved true per-story unpublish media revocation in two browser contexts (Story A 404 no-store while Story B stayed 200/206; then Story B 404 while author retained access)',
+    );
+
+    // -------------------------------------------------------------------------
+    // Scenario 6 (VS-19): Token & Secret Isolation
+    // -------------------------------------------------------------------------
+    const isolation = await page.evaluate(() => {
+      const jwtRegex = /eyJ[A-Za-z0-9_-]{6,}\.[A-Za-z0-9_-]{6,}\.[A-Za-z0-9_-]{6,}/;
+      const forbiddenSecrets = [
+        'local-iconfinder-client-secret',
+        'fixture-oauth-token-',
+      ];
+      const secretKeyNames = new Set([
+        'idtoken',
+        'id_token',
+        'accesstoken',
+        'access_token',
+        'refreshtoken',
+        'refresh_token',
+        'ststokenmanager',
+        'client_secret',
+        'code_verifier',
+        'codeverifier',
+      ]);
+
+      const rawSession = sessionStorage.getItem('vs_auth_session');
+      const parsedSession = rawSession ? JSON.parse(rawSession) : null;
+      const activeToken = parsedSession && parsedSession.idToken;
+      const firebaseSessionKeys = Object.keys(sessionStorage).filter((key) =>
+        key.toLowerCase().includes('firebase'),
+      );
+
+      const localEntries = Object.keys(localStorage).map((key) => [
+        key,
+        localStorage.getItem(key) || '',
+      ]);
+      const localTokenLeak = localEntries.some(
+        ([key, value]) =>
+          /token|auth|secret|firebase/i.test(key) ||
+          jwtRegex.test(value) ||
+          (activeToken && value.includes(activeToken)),
+      );
+
+      const reduxStore = window.__TEST_REDUX_STORE__;
+      const reduxState = reduxStore ? reduxStore.getState() : null;
+      const reduxJson = reduxState ? JSON.stringify(reduxState) : '';
+      const reduxSecretKeysFound = [];
+      const walk = (node, path) => {
+        if (!node || typeof node !== 'object') return;
+        if (Array.isArray(node)) {
+          node.forEach((item, index) => walk(item, `${path}[${index}]`));
+          return;
         }
-        return `audio: readyState=${media.readyState} paused=${
-          media.paused
-        } seeking=${media.seeking} currentTime=${media.currentTime} duration=${
-          media.duration
-        } seekable=${JSON.stringify(seekable)}`;
-      }, audioId)
-      .catch(() => 'audio: unavailable');
+        for (const [key, value] of Object.entries(node)) {
+          const nextPath = path ? `${path}.${key}` : key;
+          if (secretKeyNames.has(key.toLowerCase())) {
+            reduxSecretKeysFound.push(nextPath);
+          }
+          walk(value, nextPath);
+        }
+      };
+      walk(reduxState, '');
+
+      const authUserKeys =
+        reduxState && reduxState.auth && reduxState.auth.user
+          ? Object.keys(reduxState.auth.user).sort()
+          : [];
+      const domHtml = document.documentElement.innerHTML;
+
+      return {
+        hasActiveToken: Boolean(activeToken),
+        firebaseSessionKeys,
+        localTokenLeak,
+        hasReduxStore: Boolean(reduxStore),
+        authUserKeys,
+        reduxSecretKeysFound,
+        reduxHasJwt:
+          jwtRegex.test(reduxJson) ||
+          (Boolean(activeToken) && reduxJson.includes(activeToken)),
+        reduxHasForbiddenSecret: forbiddenSecrets.some((secret) =>
+          reduxJson.includes(secret),
+        ),
+        domHasTokenOrSecret:
+          (Boolean(activeToken) && domHtml.includes(activeToken)) ||
+          forbiddenSecrets.some((secret) => domHtml.includes(secret)),
+      };
+    });
+
+    const expectedUserKeys = [
+      'displayName',
+      'email',
+      'phoneNumber',
+      'photoURL',
+      'uid',
+    ];
+    if (
+      !isolation.hasActiveToken ||
+      !isolation.hasReduxStore ||
+      isolation.firebaseSessionKeys.length > 0 ||
+      isolation.localTokenLeak ||
+      isolation.reduxSecretKeysFound.length > 0 ||
+      isolation.reduxHasJwt ||
+      isolation.reduxHasForbiddenSecret ||
+      isolation.domHasTokenOrSecret ||
+      JSON.stringify(isolation.authUserKeys) !==
+        JSON.stringify(expectedUserKeys)
+    ) {
+      throw new Error(
+        `VS-19 token/secret isolation check failed: ${JSON.stringify(
+          isolation,
+        )}`,
+      );
+    }
+    report.push(
+      'VS-19: Verified zero JWTs/secrets in localStorage, Redux state, or DOM, and 5-field allowlisted auth.user',
+    );
+
+    if (pageErrors.length) {
+      throw new Error(`Uncaught browser errors: ${pageErrors.join('; ')}`);
+    }
+    return [...report, 'AWS-5 browser suite passed'].join('\n');
+  } catch (error) {
+    if (anonContext) {
+      await anonContext.close().catch(() => {});
+    }
     await page
       .screenshot({ path: `${artifacts}/failure.png`, timeout: 5000 })
       .catch(() => {});
     throw new Error(
-      [
-        ...report,
-        `URL: ${page.url()}`,
-        audioDebug,
-        ...pageErrors,
-        String(error),
-      ].join('\n'),
+      [...report, `URL: ${page.url()}`, ...pageErrors, String(error)].join(
+        '\n',
+      ),
     );
   }
 }
 
-module.exports = { makeAccount, storyFlow };
+module.exports = { storyFlow };

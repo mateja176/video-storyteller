@@ -94,17 +94,16 @@ export const selectAudioSrc = createSelector(
 export const selectAudioId = createSelector(selectAudio, ({ id }) => id);
 
 export const useSelector = <R>(selector: Selector<State, R>) => {
-  const [result, setResult] = useState(selector(store.getState()));
+  const [result, setResult] = useState(() => selector(store.getState()));
 
   useEffect(() => {
-    const unsubscribe = store.subscribe(() => {
+    const sync = () => {
       const newResult = selector(store.getState());
-      if (!equals(result, newResult)) {
-        setResult(newResult);
-      }
-    });
-    return unsubscribe;
-  }, [result]); // eslint-disable-line react-hooks/exhaustive-deps
+      setResult((prev) => (equals(prev, newResult) ? prev : newResult));
+    };
+    sync();
+    return store.subscribe(sync);
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   return result;
 };

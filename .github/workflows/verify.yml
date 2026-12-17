@@ -1,23 +1,21 @@
-name: Verify editor
+name: Verify AWS stack
 
 on:
   pull_request:
   push:
-    branches:
-      - 'stabilize/**'
   workflow_dispatch:
 
 permissions:
   contents: read
 
 concurrency:
-  group: verify-editor-${{ github.ref }}
+  group: verify-aws-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
-  verify:
+  backend:
     runs-on: ubuntu-24.04
-    timeout-minutes: 40
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -26,27 +24,63 @@ jobs:
         with:
           node-version-file: .nvmrc
           package-manager-cache: false
-      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+      - run: npm --prefix backend ci --no-audit --no-fund
+      - run: npm --prefix backend run typecheck
+      - run: npm --prefix backend run build
+      - run: npm --prefix backend test
+
+  infra:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          distribution: temurin
-          java-version: '17'
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+          package-manager-cache: false
+      - run: npm --prefix backend ci --no-audit --no-fund
+      - run: npm --prefix infra ci --no-audit --no-fund
+      - run: npm --prefix infra run typecheck
+      - run: npm --prefix infra run build
+      - run: npm --prefix infra test
+      - run: npm --prefix infra run synth
+
+  frontend:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+          package-manager-cache: false
       - run: npm ci --ignore-scripts --no-audit --no-fund
       - run: npm run typecheck
       - run: npm run lint
-      - run: npm test -- --runInBand
-      - run: node --test scripts/verify-staging-endpoint.test.cjs
-      - run: npm run test:firestore
-      - name: Install the Storage emulator CLI
-        run: npm --prefix tools/storage-emulator ci --ignore-scripts --no-audit --no-fund
-      - run: npm run test:storage
-      - name: Verify the editor in Chrome
+      - run: CI=true npm test -- --runInBand
+      - run: CI=true npm run build
+
+  browser:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+          package-manager-cache: false
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - run: npm --prefix backend ci --no-audit --no-fund
+      - name: Verify full-stack editor in Chromium
         run: |
           npm install --prefix "$RUNNER_TEMP/browser-tools" --ignore-scripts --no-audit --no-fund @playwright/cli@0.1.13
           export PLAYWRIGHT_CLI="$RUNNER_TEMP/browser-tools/node_modules/.bin/playwright-cli"
           CHROMIUM="$(command -v google-chrome)"
           export CHROMIUM
           npm run test:browser
-      - name: Check production compilation with placeholder settings
-        run: |
-          cp .env.test .env.production.local
-          npm run build
