@@ -1,13 +1,12 @@
-import 'firebase/storage';
+import { MediaItem } from 'models';
 import { useRef, useState } from 'react';
-import { putString } from 'rxfire/storage';
-import { tap } from 'rxjs/operators';
-import { firebase } from 'services';
-import urlJoin from 'url-join';
-import { readFileAsDataUrl, validateMediaFile } from 'utils/files';
-import { v4 } from 'uuid';
+import { api, uploadBinaryWithProgress } from 'services';
+import { validateMediaFile } from 'utils/files';
 
-export const useAudioUpload = (uid: string) => {
+export const useAudioUpload = (
+  _uid: string,
+  onUploaded?: (item: MediaItem) => void,
+) => {
   const [uploadPercentage, setUploadPercentage] = useState<number | null>(null);
   const [uploadError, setUploadError] = useState('');
   const uploadInProgress = useRef(false);
@@ -34,31 +33,44 @@ export const useAudioUpload = (uid: string) => {
     uploadInProgress.current = true;
     setUploadPercentage(0);
     try {
-      const dataUrl = await readFileAsDataUrl(file).catch(() => {
-        throw new Error(
-          `Could not read ${file.name}. Choose the audio file again to retry.`,
-        );
-      });
-      const id = v4();
-      const ref = firebase.storage().ref(urlJoin('audio', uid, id));
-      await putString(ref, dataUrl, 'data_url', {
-        customMetadata: { name: file.name, id },
-      })
-        .pipe(
-          tap(({ bytesTransferred, totalBytes }) => {
-            setUploadPercentage(
-              totalBytes > 0
-                ? Math.round((bytesTransferred / totalBytes) * 100)
-                : 0,
-            );
-          }),
-        )
-        .toPromise()
+      const upload = await api
+        .createUploadUrl({
+          kind: 'audio',
+          filename: file.name,
+          contentType: file.type,
+          size: file.size,
+        })
         .catch(() => {
           throw new Error(
             `Could not upload ${file.name}. Choose the audio file again to retry.`,
           );
         });
+
+      await uploadBinaryWithProgress({
+        url: upload.uploadUrl,
+        body: file,
+        requiredHeaders: upload.requiredHeaders,
+        onProgress: setUploadPercentage,
+      }).catch(() => {
+        throw new Error(
+          `Could not upload ${file.name}. Choose the audio file again to retry.`,
+        );
+      });
+
+      const { item } = await api
+        .completeUpload({
+          kind: 'audio',
+          assetId: upload.assetId,
+        })
+        .catch(() => {
+          throw new Error(
+            `Could not upload ${file.name}. Choose the audio file again to retry.`,
+          );
+        });
+
+      if (onUploaded) {
+        onUploaded(item);
+      }
     } catch (error) {
       setUploadError(
         error instanceof Error

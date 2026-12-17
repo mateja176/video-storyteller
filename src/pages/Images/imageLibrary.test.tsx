@@ -10,6 +10,7 @@ import { createEpicMiddleware } from 'redux-observable';
 import thunk, { ThunkDispatch } from 'redux-thunk';
 import { Subject } from 'rxjs';
 import { ajax, AjaxResponse } from 'rxjs/ajax';
+import { authService } from 'services';
 import {
   Action,
   createSetImageLibraryQuery,
@@ -21,15 +22,7 @@ import { fetchImages } from 'store/epic';
 import { storageImageWidth } from 'styles';
 import Images from './Images';
 
-const mockGetIdToken = jest.fn();
-
 jest.mock('rxjs/ajax', () => ({ ajax: jest.fn() }));
-
-jest.mock('firebase/app', () => ({
-  __esModule: true,
-  default: jest.requireActual('firebase/app'),
-  auth: () => ({ currentUser: { getIdToken: mockGetIdToken } }),
-}));
 
 jest.mock('react-virtualized', () => ({
   ...jest.requireActual('react-virtualized'),
@@ -50,8 +43,7 @@ jest.mock('./ImageRow', () => ({
 }));
 
 const request = ajax as jest.MockedFunction<typeof ajax>;
-const searchUrl = 'http://localhost/iconfinderSearch';
-const originalSearchUrl = process.env.REACT_APP_ICONFINDER_SEARCH_URL;
+const originalApiUrl = process.env.REACT_APP_API_URL;
 
 const createSearchStore = () => {
   const middleware = createEpicMiddleware<Action, Action, State>();
@@ -114,7 +106,10 @@ const respond = (
 
 const requests = () =>
   request.mock.calls.map(([options]) => {
-    const url = new URL(typeof options === 'string' ? options : options.url!);
+    const url = new URL(
+      typeof options === 'string' ? options : options.url!,
+      'http://localhost',
+    );
     return ['query', 'offset', 'count'].map((name) =>
       url.searchParams.get(name),
     );
@@ -123,8 +118,8 @@ const requests = () =>
 beforeEach(() => {
   jest.useFakeTimers();
   jest.spyOn(Date, 'now').mockReturnValue(0);
-  Object.assign(process.env, { REACT_APP_ICONFINDER_SEARCH_URL: searchUrl });
-  mockGetIdToken.mockReset().mockResolvedValue('fixture-token');
+  Object.assign(process.env, { REACT_APP_API_URL: 'http://localhost' });
+  jest.spyOn(authService, 'getBearerToken').mockReturnValue('fixture-token');
   request.mockReset();
 });
 
@@ -132,11 +127,11 @@ afterEach(() => {
   cleanup();
   jest.restoreAllMocks();
   jest.useRealTimers();
-  if (originalSearchUrl === undefined) {
-    Reflect.deleteProperty(process.env, 'REACT_APP_ICONFINDER_SEARCH_URL');
+  if (originalApiUrl === undefined) {
+    Reflect.deleteProperty(process.env, 'REACT_APP_API_URL');
   } else {
     Object.assign(process.env, {
-      REACT_APP_ICONFINDER_SEARCH_URL: originalSearchUrl,
+      REACT_APP_API_URL: originalApiUrl,
     });
   }
 });
@@ -211,11 +206,13 @@ describe('imageLibrary drawer', () => {
 
   it('cancels a pending token lookup when the input is cleared', async () => {
     const token = new Subject<string>();
-    mockGetIdToken.mockReturnValueOnce(token.toPromise());
+    const tokenSpy = jest
+      .spyOn(authService, 'getBearerToken')
+      .mockReturnValueOnce((token.toPromise() as unknown) as string);
     const drawer = renderDrawer();
     drawer.changeQuery('sun');
     await advance(500);
-    expect(mockGetIdToken).toHaveBeenCalledTimes(1);
+    expect(tokenSpy).toHaveBeenCalledTimes(1);
 
     drawer.changeQuery('');
     await act(async () => {

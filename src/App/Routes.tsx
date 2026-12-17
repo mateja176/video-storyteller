@@ -1,6 +1,7 @@
 import { useMediaQuery, useTheme } from '@material-ui/core';
 import { PageRoute } from 'components';
 import { Switch } from 'containers';
+import AuthCallback from 'pages/AuthCallback';
 import Canvas from 'pages/Canvas';
 import Dashboard from 'pages/Dashboard';
 import Images from 'pages/Images';
@@ -47,6 +48,11 @@ const Routes: FC<RoutesProps> = ({ isSignedIn }) => {
           <PoseGroup>
             <RouteContainer key={location.pathname}>
               <Switch location={location}>
+                <Route path="/auth/callback" component={AuthCallback} />
+                <Route
+                  path={`${absoluteRootPaths.canvas}/:storyId`}
+                  component={Canvas}
+                />
                 {isSignedIn ? null : <PageRoute component={Signin} />}
                 <PageRoute
                   key={absoluteRootPaths.signin}

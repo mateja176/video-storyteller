@@ -1,10 +1,7 @@
-import { auth } from 'firebase/app';
-import 'firebase/auth';
 import LogRocket from 'logrocket';
 import { User, UserProperties } from 'models';
 import { not } from 'ramda';
 import { Epic, ofType } from 'redux-observable';
-import { authState } from 'rxfire/auth';
 import { empty, from, merge, of, OperatorFunction, pipe } from 'rxjs';
 import {
   catchError,
@@ -16,7 +13,7 @@ import {
   switchMap,
   tap,
 } from 'rxjs/operators';
-import { analytics } from 'services';
+import { analytics, authService } from 'services';
 import { getType } from 'typesafe-actions';
 import { removeNils } from 'utils';
 import { Action, createReset, ResetAction, State } from '../reducer';
@@ -52,17 +49,15 @@ const authStateEpic: Epic<
       getType(createFetchAuthState.request),
     ),
     switchMap(() => {
-      // * it's assumed that authState takes care of retries
-      const authState$ = authState(auth());
-
+      authService.initSession();
       const authStateFailure$ = of(createFetchAuthState.failure());
 
       return merge(
-        authState$.pipe(
+        authService.authState$.pipe(
           map(createAuthStateChange),
           catchError(() => authStateFailure$),
         ),
-        authState$.pipe(
+        authService.authState$.pipe(
           first(),
           map(() => createFetchAuthState.success()),
           catchError(() => authStateFailure$),
@@ -83,28 +78,25 @@ const signIn: Epic<
 > = action$ =>
   action$.pipe(
     ofType<Action, SigninRequest>(getType(createSignin.request)),
-    switchMap(() => {
-      const provider = new auth.GoogleAuthProvider();
-
-      return from(auth().signInWithPopup(provider)).pipe(
-        tap(userCredentials => {
-          analytics.logEvent({
-            type: 'signin',
-            payload: {
-              method: 'google',
-            },
-          });
-
-          if (userCredentials.user) {
-            analytics.identify(userCredentials.user.uid);
+    switchMap(() =>
+      from(authService.signInWithGoogle()).pipe(
+        tap(user => {
+          if (user) {
+            analytics.logEvent({
+              type: 'signin',
+              payload: {
+                method: 'google',
+              },
+            });
+            analytics.identify(user.uid);
           }
         }),
         map(() => createSignin.success()),
         catchError(({ message }) =>
           from([createSignin.failure(), createSetErrorSnackbar({ message })]),
         ),
-      );
-    }),
+      ),
+    ),
   );
 
 const userUpdated: Epic<
@@ -139,18 +131,16 @@ const signOut: Epic<Action, SetSnackbarAction, State, EpicDependencies> = (
   action$.pipe(
     ofType(signoutType),
     exhaustMap(() =>
-      from(auth().signOut()).pipe(
+      from(authService.signOut()).pipe(
+        tap(() => {
+          history.push('/');
+          localStorage.clear();
+          analytics.logEvent({ type: 'signout' });
+        }),
         mergeMapTo(empty()),
         catchError(({ message }) => of(createSetErrorSnackbar({ message }))),
       ),
     ),
-    tap(() => {
-      history.push('/');
-
-      localStorage.clear();
-
-      analytics.logEvent({ type: 'signout' });
-    }),
   );
 
 export default [authStateEpic, signIn, userUpdated, signedOut, signOut];

@@ -1,7 +1,5 @@
 /* eslint-disable camelcase */
 
-import { auth } from 'firebase/app';
-import 'firebase/auth';
 import { createIconFinderSearchUrl, IconfinderResponse } from 'models';
 import { Epic, ofType } from 'redux-observable';
 import { defer, of } from 'rxjs';
@@ -14,6 +12,7 @@ import {
   switchMap,
   takeUntil,
 } from 'rxjs/operators';
+import { authService } from 'services';
 import { getType } from 'typesafe-actions';
 import { Action, State } from '../reducer';
 import {
@@ -23,16 +22,11 @@ import {
   FetchLibraryImagesSuccess,
 } from '../slices';
 
-const readSearchAuthorization = (): Promise<string | null> => {
-  const { currentUser } = auth();
-  if (!currentUser) {
-    return Promise.resolve(null);
-  }
-  return currentUser.getIdToken().then(
-    (idToken) => (idToken ? `Bearer ${idToken}` : null),
+const readSearchAuthorization = (): Promise<string | null> =>
+  Promise.resolve(authService.getBearerToken()).then(
+    (token) => (token ? `Bearer ${token}` : null),
     () => null,
   );
-};
 
 const searchFailure = (startIndex: number, stopIndex: number) =>
   createFetchLibraryImages.failure({ startIndex, stopIndex });

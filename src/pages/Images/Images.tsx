@@ -137,17 +137,20 @@ const Images: React.FC<ImagesProps> = ({
                 overflow: 'auto',
               }}
             >
-              {uploadedImages.map(({ name, customMetadata, downloadUrl }) => (
-                <ImageBlock
-                  key={name}
-                  mb={spacing}
-                  downloadUrl={downloadUrl}
-                  name={customMetadata.name}
-                  height={customMetadata.height}
-                  width={customMetadata.width}
-                  thumbnailWidth={storageImageWidthMinusScroll}
-                />
-              ))}
+              {uploadedImages.map(
+                ({ name, customMetadata, downloadUrl, mediaRef }) => (
+                  <ImageBlock
+                    key={name}
+                    mb={spacing}
+                    downloadUrl={downloadUrl}
+                    mediaRef={mediaRef}
+                    name={customMetadata.name}
+                    height={customMetadata.height}
+                    width={customMetadata.width}
+                    thumbnailWidth={storageImageWidthMinusScroll}
+                  />
+                ),
+              )}
             </ExpansionPanelDetails>
           </ExpansionPanel>
         </Loader>

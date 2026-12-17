@@ -1,7 +1,7 @@
 /* eslint-disable indent */
 
-import firebase from 'firebase/app';
-import { FilterActionByType, SimpleAction, storiesCollection } from 'models';
+import { FilterActionByType, SimpleAction } from 'models';
+import { StoryWithId } from 'pages/Canvas/CanvasContext';
 import { Selector } from 'react-redux';
 import { ofType as actionOfType, StateObservable } from 'redux-observable';
 import { defer, from, Observable, pipe } from 'rxjs';
@@ -15,10 +15,13 @@ import {
   takeUntil,
   tap,
 } from 'rxjs/operators';
-import { analytics } from 'services';
+import { analytics, api, PatchStoryInput } from 'services';
 import {
+  createAddStory,
+  createMergeMediaUrls,
   CreateSaveStory,
   createSetErrorSnackbar,
+  createSetOne,
   CreateUpdateStory,
   selectIsSignedIn,
   State,
@@ -53,19 +56,23 @@ export const ofType = <
   );
 
 export interface SetStoryConfig {
-  setOptions?: firebase.firestore.SetOptions;
+  mode: 'put' | 'patch';
   asyncActionCreator: CreateSaveStory | CreateUpdateStory;
 }
-export const setStory = ({ asyncActionCreator, setOptions }: SetStoryConfig) =>
+
+export const setStory = ({ asyncActionCreator, mode }: SetStoryConfig) =>
   pipe(
     switchMap(
       ({
         payload: storyState,
       }: ReturnType<SetStoryConfig['asyncActionCreator']['request']>) =>
-        defer(() =>
-          storiesCollection.doc(storyState.id).set(storyState, setOptions),
-        ).pipe(
-          map(() => asyncActionCreator.success()),
+        defer(() => {
+          if (mode === 'patch') {
+            const { id, ...patch } = storyState;
+            return api.patchStory(id, patch as PatchStoryInput);
+          }
+          return api.putStory(storyState as StoryWithId);
+        }).pipe(
           tap(() => {
             if (storyState.name) {
               analytics.logEvent({
@@ -78,6 +85,19 @@ export const setStory = ({ asyncActionCreator, setOptions }: SetStoryConfig) =>
                 payload: { id: storyState.id },
               });
             }
+          }),
+          mergeMap(({ story, mediaUrls }) => {
+            const mediaActions =
+              mediaUrls && Object.keys(mediaUrls).length > 0
+                ? [createMergeMediaUrls(mediaUrls)]
+                : [];
+            const storyAction =
+              mode === 'patch' ? createSetOne(story) : createAddStory(story);
+            return from([
+              ...mediaActions,
+              storyAction,
+              asyncActionCreator.success(),
+            ]);
           }),
           catchError((error: Error) =>
             from([

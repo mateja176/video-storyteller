@@ -1,4 +1,3 @@
-import { User as FirebaseUser } from 'firebase/app';
 import { ExtendedLoadingStatus, User } from 'models';
 import { combineReducers, Reducer } from 'redux';
 import {
@@ -51,7 +50,7 @@ const toUser = ({
   email,
   phoneNumber,
   photoURL,
-}: FirebaseUser): User => ({
+}: User): User => ({
   uid,
   displayName,
   email,
@@ -62,8 +61,7 @@ const toUser = ({
 export const authStateChangeType = 'auth/state/change';
 export const createAuthStateChange = createAction(
   authStateChangeType,
-  (firebaseUser: FirebaseUser | null): User | null =>
-    firebaseUser ? toUser(firebaseUser) : null,
+  (authUser: User | null): User | null => (authUser ? toUser(authUser) : null),
 )();
 export type CreateAuthStateChange = typeof createAuthStateChange;
 export type AuthStateChangeAction = ReturnType<CreateAuthStateChange>;

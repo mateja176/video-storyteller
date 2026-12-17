@@ -26,6 +26,10 @@ declare module '@material-ui/core/styles' {
   interface Theme extends WithColors {}
 }
 
+export const isAnonymousAllowedPath = (pathname: string): boolean =>
+  /^\/canvas\/[A-Za-z0-9_-]+$/.test(pathname) ||
+  /^\/auth\/callback\/?$/.test(pathname);
+
 export interface AppProps {
   isSignedIn: ReturnType<typeof selectIsSignedIn>;
   themeOptions: ThemeOptions;
@@ -47,7 +51,8 @@ const App: FC<AppProps> = ({ getAuthState, isSignedIn, themeOptions }) => {
     if (
       !isSignedIn &&
       authStatus !== 'not started' &&
-      authStatus !== 'in progress'
+      authStatus !== 'in progress' &&
+      !isAnonymousAllowedPath(history.location.pathname)
     ) {
       deleteAll();
 
@@ -66,13 +71,17 @@ const App: FC<AppProps> = ({ getAuthState, isSignedIn, themeOptions }) => {
   } as ThemeOptions);
 
   React.useEffect(() => {
-    analytics.init(env.mixpanelToken);
+    if (env.mixpanelToken) {
+      analytics.init(env.mixpanelToken);
+    }
 
     const logError = ({ error }: ErrorEvent) => {
-      analytics.logEvent({
-        type: 'error',
-        payload: { message: error.message },
-      });
+      if (error && error.message) {
+        analytics.logEvent({
+          type: 'error',
+          payload: { message: error.message },
+        });
+      }
     };
 
     window.addEventListener('error', logError);

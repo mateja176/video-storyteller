@@ -6,7 +6,7 @@ export const getFileName = (src: string) =>
     .split(filePath.extname(src))
     .join('');
 
-// Match the byte limits and media type patterns in storage.rules.
+// Match the byte limits and media type patterns in the AWS API media contract.
 export const mediaUploadLimits = { image: 20, audio: 50 };
 
 export const validateMediaFile = (

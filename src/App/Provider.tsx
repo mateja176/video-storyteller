@@ -50,13 +50,13 @@ const Provider: FC<ProviderProps> = ({ children }) => {
   const [stripe, setStripe] = React.useState<Stripe>(null);
 
   React.useEffect(() => {
-    if ('Stripe' in window) {
+    if ('Stripe' in window && env.stripePub) {
       setStripe((window as any).Stripe(env.stripePub));
     }
   }, []);
 
   React.useEffect(() => {
-    if (process.env.NODE_ENV === 'production') {
+    if (process.env.NODE_ENV === 'production' && env.logRocketId) {
       LogRocket.init(env.logRocketId, {
         network: {
           requestSanitizer: sanitizeLogRocketNetworkRequest,

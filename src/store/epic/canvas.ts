@@ -1,42 +1,43 @@
 /* eslint-disable indent */
 
-import 'firebase/firestore';
-import { storiesCollection } from 'models';
-import { StoryWithId } from 'pages/Canvas/CanvasContext';
 import { Epic, ofType } from 'redux-observable';
-import { collectionData, docData, fromCollectionRef } from 'rxfire/firestore';
-import { from } from 'rxjs';
+import { defer, from } from 'rxjs';
 import {
   catchError,
-  first,
   map,
   mergeMap,
-  skipWhile,
   switchMap,
   withLatestFrom,
 } from 'rxjs/operators';
+import { api, authService, isApiError } from 'services';
 import { createSetUser, SetUserAction } from 'store/slices';
 import { ActionType, getType } from 'typesafe-actions';
 import { v4 } from 'uuid';
 import { Action, State } from '../reducer';
-import { selectCurrentStoryId, selectUid } from '../selectors';
 import {
+  selectCurrentStoryId,
+  selectIsSignedIn,
+  selectUid,
+} from '../selectors';
+import {
+  AddStoryAction,
   createAddStory,
-  createDeleteStory,
   CreateFetchStories,
   createFetchStories,
   CreateFetchStory,
   createFetchStory,
+  createMergeMediaUrls,
   createSaveStory,
   CreateSaveStory,
   createSetCurrentStoryId,
-  createSetOne,
   CreateUpdateStory,
   createUpdateStory,
   FetchStoriesAction,
   fetchStoriesType,
   FetchStoryAction,
   fetchStoryType,
+  MergeMediaUrlsAction,
+  SetOneAction,
   subscribeToStories,
   SubscribeToStoriesRequest,
 } from '../slices/canvas';
@@ -49,71 +50,104 @@ import {
 } from './operators';
 
 const createSetStory = ({
-  setOptions,
+  mode,
   asyncActionCreator,
 }: SetStoryConfig): Epic<
   Action,
-  ActionType<CreateSaveStory | CreateUpdateStory> | SetSnackbarAction,
+  | ActionType<CreateSaveStory | CreateUpdateStory>
+  | AddStoryAction
+  | SetOneAction
+  | MergeMediaUrlsAction
+  | SetSnackbarAction,
   State
 > => (action$) =>
   action$.pipe(
     ofType<Action, ReturnType<SetStoryConfig['asyncActionCreator']['request']>>(
       getType(asyncActionCreator.request),
     ),
-    setStory({ setOptions, asyncActionCreator }),
+    setStory({ mode, asyncActionCreator }),
   );
 
 export const saveStory = createSetStory({
+  mode: 'put',
   asyncActionCreator: createSaveStory,
 });
 
 export const updateStory = createSetStory({
+  mode: 'patch',
   asyncActionCreator: createUpdateStory,
-  setOptions: {
-    merge: true,
-  },
 });
+
+const fetchStoryForCurrentViewer = async (
+  storyId: string,
+  isSignedIn: boolean,
+) => {
+  if (isSignedIn || authService.getBearerToken()) {
+    try {
+      return await api.getStory(storyId);
+    } catch (error) {
+      if (isApiError(error) && error.status === 404) {
+        return api.getPublicStory(storyId);
+      }
+      throw error;
+    }
+  }
+  return api.getPublicStory(storyId);
+};
 
 export const fetchStory: Epic<
   Action,
-  FetchStoryAction | SetSnackbarAction,
+  FetchStoryAction | MergeMediaUrlsAction | SetSnackbarAction,
   State
-> = (action$) =>
+> = (action$, state$) =>
   action$.pipe(
     ofType<Action, ReturnType<CreateFetchStory['request']>>(
       fetchStoryType['canvas/stories/fetchOne/request'],
     ),
-    switchMap(({ payload: storyId }) =>
-      docData<StoryWithId>(storiesCollection.doc(storyId)).pipe(
-        first(),
-        map(createFetchStory.success),
-        catchError(({ message }: Error) =>
-          from([
+    withLatestFrom(state$.pipe(map(selectIsSignedIn))),
+    switchMap(([{ payload: storyId }, isSignedIn]) =>
+      defer(() => fetchStoryForCurrentViewer(storyId, isSignedIn)).pipe(
+        mergeMap(({ story, mediaUrls }) => {
+          const mediaActions =
+            mediaUrls && Object.keys(mediaUrls).length > 0
+              ? [createMergeMediaUrls(mediaUrls)]
+              : [];
+          return from([...mediaActions, createFetchStory.success(story)]);
+        }),
+        catchError((error: Error) => {
+          if (isApiError(error) && error.status === 404) {
+            return from([createFetchStory.failure()]);
+          }
+          return from([
             createFetchStory.failure(),
-            createSetErrorSnackbar({ message }),
-          ]),
-        ),
+            createSetErrorSnackbar({ message: error.message }),
+          ]);
+        }),
       ),
     ),
   );
 
 export const fetchStories: Epic<
   Action,
-  FetchStoriesAction | SetSnackbarAction,
+  FetchStoriesAction | MergeMediaUrlsAction | SetSnackbarAction,
   State
-> = (action$, state$) =>
+> = (action$) =>
   action$.pipe(
     ofType<Action, ReturnType<CreateFetchStories['request']>>(
       fetchStoriesType['canvas/fetchStories/request'],
     ),
-    selectState(selectUid)(state$),
-    switchMap((uid) =>
-      collectionData<StoryWithId>(
-        storiesCollection.where('authorId', '==', uid),
-      ).pipe(
-        first(),
-        map((stories) => ({ stories })),
-        map(createFetchStories.success),
+    switchMap(() =>
+      defer(() => api.listStories()).pipe(
+        mergeMap(({ stories, mediaUrls }) => {
+          const mediaActions =
+            mediaUrls && Object.keys(mediaUrls).length > 0
+              ? [createMergeMediaUrls(mediaUrls)]
+              : [];
+          return from([
+            ...mediaActions,
+            createFetchStories.success({ stories }),
+          ]);
+        }),
         catchError(({ message }: Error) =>
           from([
             createFetchStories.failure(),
@@ -144,47 +178,48 @@ export const subscribeToStoriesEpic: Epic<Action, Action, State> = (
     ),
     selectState(selectUid)(state$),
     switchMap((uid) =>
-      fromCollectionRef(storiesCollection.where('authorId', '==', uid), {
-        includeMetadataChanges: true,
-      }).pipe(
+      defer(() => api.listStories()).pipe(
         takeUntilSignedOut(state$),
-        skipWhile((snapshot) => snapshot.metadata.fromCache && snapshot.empty),
         withLatestFrom(state$.pipe(map(selectCurrentStoryId))),
-        mergeMap(([snapshot, currentStoryId], index) => {
-          const actions: Action[] = snapshot.docChanges().map((change) => {
-            const story = change.doc.data() as StoryWithId;
-            switch (change.type) {
-              case 'removed':
-                return createDeleteStory({ id: story.id });
-              case 'modified':
-                return createSetOne(story);
-              default:
-                return createAddStory(story);
-            }
-          });
+        mergeMap(([{ stories, mediaUrls }, currentStoryId]) => {
+          const mediaActions: Action[] =
+            mediaUrls && Object.keys(mediaUrls).length > 0
+              ? [createMergeMediaUrls(mediaUrls)]
+              : [];
+          const storyActions: Action[] = stories
+            .slice()
+            .reverse()
+            .map(createAddStory);
 
-          if (index === 0) {
-            if (snapshot.empty) {
-              const id = v4();
-              if (!currentStoryId) {
-                actions.push(createSetCurrentStoryId({ currentStoryId: id }));
-              }
-              actions.push(
-                createSaveStory.request({
-                  id,
-                  name: 'My First Story',
-                  actions: [],
-                  durations: [],
-                  isPublic: false,
-                  authorId: uid,
-                  audioId: '',
-                  audioSrc: '',
-                }),
-              );
+          const bootstrapActions: Action[] = (() => {
+            if (stories.length > 0) {
+              return [];
             }
-            actions.push(subscribeToStories.success());
-          }
-          return from(actions);
+            const id = v4();
+            const setCurrent = currentStoryId
+              ? []
+              : [createSetCurrentStoryId({ currentStoryId: id })];
+            return [
+              ...setCurrent,
+              createSaveStory.request({
+                id,
+                name: 'My First Story',
+                actions: [],
+                durations: [],
+                isPublic: false,
+                authorId: uid,
+                audioId: '',
+                audioSrc: '',
+              }),
+            ];
+          })();
+
+          return from([
+            ...mediaActions,
+            ...storyActions,
+            ...bootstrapActions,
+            subscribeToStories.success(),
+          ]);
         }),
         catchError(({ message }: Error) =>
           from([

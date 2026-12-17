@@ -1,3 +1,7 @@
-import { UserInfo } from 'firebase/app';
-
-export type User = Omit<UserInfo, 'providerId'>;
+export interface User {
+  uid: string;
+  displayName: string | null;
+  email: string | null;
+  phoneNumber: string | null;
+  photoURL: string | null;
+}

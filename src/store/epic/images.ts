@@ -1,39 +1,88 @@
 /* eslint-disable camelcase */
 
-import 'firebase/storage';
+import { mediaItemToStorageFile } from 'models';
 import { Epic, ofType } from 'redux-observable';
-import { putString } from 'rxfire/storage';
 import { from, of } from 'rxjs';
 import {
   catchError,
   delay,
   filter,
-  last,
   map,
   mergeMap,
   tap,
-  withLatestFrom,
 } from 'rxjs/operators';
-import { analytics, firebase } from 'services';
-import { getType } from 'typesafe-actions';
-import urlJoin from 'url-join';
-import { Action, State } from '../reducer';
-import { selectImageEntities, selectUid } from '../selectors';
 import {
+  analytics,
+  api,
+  dataUrlToBlob,
+  uploadBinaryWithProgress,
+} from 'services';
+import { getType } from 'typesafe-actions';
+import { Action, State } from '../reducer';
+import { selectImageEntities } from '../selectors';
+import {
+  AddFileAction,
+  createFile,
+  createMergeMediaUrls,
   createRemoveImage,
   createSetErrorSnackbar,
   createUpdateProgress,
   createUpload,
+  MergeMediaUrlsAction,
   RemoveImageAction,
   SetSnackbarAction,
   UpdateProgressAction,
 } from '../slices';
 import { selectState } from './operators';
 
-const upload: Epic<Action, UpdateProgressAction | SetSnackbarAction, State> = (
-  action$,
-  state$,
-) =>
+const loadImageDimensions = (
+  dataUrl: string,
+): Promise<{ width: number; height: number }> =>
+  new Promise((resolve, reject) => {
+    const img = new Image();
+    img.addEventListener('load', () =>
+      resolve({
+        width: img.naturalWidth || img.width || 1,
+        height: img.naturalHeight || img.height || 1,
+      }),
+    );
+    img.addEventListener('error', () =>
+      reject(new Error('Could not decode image dimensions.')),
+    );
+    img.src = dataUrl; // eslint-disable-line
+  });
+
+const uploadSingleImage = async (
+  name: string,
+  dataUrl: string,
+) => {
+  const blob = dataUrlToBlob(dataUrl);
+  const { width, height } = await loadImageDimensions(dataUrl);
+  const upload = await api.createUploadUrl({
+    kind: 'image',
+    filename: name,
+    contentType: blob.type || 'image/png',
+    size: blob.size,
+    width,
+    height,
+  });
+  await uploadBinaryWithProgress({
+    url: upload.uploadUrl,
+    body: blob,
+    requiredHeaders: upload.requiredHeaders,
+  });
+  const { item } = await api.completeUpload({
+    kind: 'image',
+    assetId: upload.assetId,
+  });
+  return item;
+};
+
+const upload: Epic<
+  Action,
+  UpdateProgressAction | AddFileAction | MergeMediaUrlsAction | SetSnackbarAction,
+  State
+> = (action$, state$) =>
   action$.pipe(
     ofType(getType(createUpload)),
     selectState(selectImageEntities)(state$),
@@ -47,46 +96,26 @@ const upload: Epic<Action, UpdateProgressAction | SetSnackbarAction, State> = (
       });
     }),
     mergeMap((entities) => entities),
-    withLatestFrom(state$.pipe(map(selectUid))),
-    mergeMap(([[id, { name, dataUrl }], uid]) => {
-      const img = new Image();
-
-      img.src = dataUrl; // eslint-disable-line
-
-      const imgPromise = new Promise<{ width: number; height: number }>(
-        (resolve) =>
-          img.addEventListener('load', () =>
-            resolve({ width: img.width, height: img.height }),
-          ),
-      );
-
-      return from(imgPromise).pipe(
-        mergeMap(({ width, height }) =>
-          putString(
-            firebase.storage().ref(urlJoin('images', uid, id)),
-            dataUrl,
-            'data_url',
-            {
-              customMetadata: {
-                name,
-                id,
-                width: width.toString(),
-                height: height.toString(),
-              },
-            },
-          ).pipe(last()),
+    mergeMap(([id, { name, dataUrl }]) =>
+      from(uploadSingleImage(name, dataUrl)).pipe(
+        mergeMap((item) =>
+          from([
+            createMergeMediaUrls({ [item.mediaRef]: item.downloadUrl }),
+            createFile(mediaItemToStorageFile(item)),
+            createUpdateProgress({
+              id,
+              uploadStatus: 'completed',
+            }),
+          ]),
         ),
-        map(({ metadata: { customMetadata } }) =>
-          createUpdateProgress({
-            id: customMetadata!.id,
-            uploadStatus: 'completed',
-          }),
+        catchError(({ message }: Error) =>
+          from([
+            createUpdateProgress({ id, uploadStatus: 'not started' }),
+            createSetErrorSnackbar({ message, duration: 3000 }),
+          ]),
         ),
-        catchError(({ message }) =>
-          of(createSetErrorSnackbar({ message, duration: 3000 })),
-        ),
-      );
-    }),
+      ),
+    ),
   );
 
 const removeUploadedImage: Epic<Action, RemoveImageAction> = (action$) =>
@@ -97,58 +126,5 @@ const removeUploadedImage: Epic<Action, RemoveImageAction> = (action$) =>
     delay(1000),
     mergeMap(({ id }) => of(createRemoveImage(id))),
   );
-
-// export const verifyImage: Epic<
-//   Action,
-//   UpdateOneImageAction | SetSnackbarAction,
-//   State,
-//   EpicDependencies
-// > = (action$, _, { mobilenet$ }) =>
-//   action$.pipe(
-//     ofType<Action, AddImageAction>(getType(createAddImage)),
-//     map(({ payload }) => payload),
-//     mergeMap((img) => {
-//       const { dataUrl } = img;
-
-//       const image = new Image();
-
-//       image.src = dataUrl; // eslint-disable-line
-
-//       return mobilenet$.pipe(
-//         switchMap((net) => net.classify(image)),
-//         map(([{ className }]) => className),
-//         mergeMap((className) => {
-//           const kg = new kgsearch_v1.Kgsearch({
-//             auth: env.googleApiKey,
-//           });
-//           const query = className.replace(/ /g, '+');
-//           const result$ = from(kg.entities.search({ limit: 1, query })).pipe(
-//             map(({ data }) => data),
-//             tap(console.log), // eslint-disable-line no-console
-//             map(
-//               ({
-//                 itemListElement: [
-//                   {
-//                     result: { description },
-//                   },
-//                 ],
-//               }) => description,
-//             ),
-//             map((description) =>
-//               createUpdateOneImage({
-//                 ...img,
-//                 verificationStatus:
-//                   description === 'Dog breed' ? 'completed' : 'failed',
-//               }),
-//             ),
-//             catchError(({ message }: Error) =>
-//               of(createSetErrorSnackbar({ message })),
-//             ),
-//           );
-//           return result$;
-//         }),
-//       );
-//     }),
-//   );
 
 export default [upload, removeUploadedImage];

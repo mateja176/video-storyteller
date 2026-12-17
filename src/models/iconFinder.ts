@@ -90,18 +90,36 @@ export interface OffsetAndCount {
 
 export interface IconFinderSearchParams extends WithQuery, OffsetAndCount {}
 
+const getDefaultSearchBase = (): string => {
+  const apiUrl = (process.env.REACT_APP_API_URL || '')
+    .trim()
+    .replace(/\/+$/, '');
+  return `${apiUrl}/api/iconfinder/search`;
+};
+
 export const createIconFinderSearchUrl = (
   { query, offset, count }: IconFinderSearchParams,
-  base: string | undefined = process.env.REACT_APP_ICONFINDER_SEARCH_URL,
-) => {
-  if (!base) {
+  base?: string,
+): string => {
+  const target = base === undefined ? getDefaultSearchBase() : base.trim();
+  if (!target) {
     throw new Error('iconfinder_search_unconfigured');
   }
-  const url = new URL(base);
-  url.searchParams.set('query', query);
-  url.searchParams.set('offset', String(offset));
-  url.searchParams.set('count', String(count));
-  return url.toString();
+
+  if (/^https?:\/\//i.test(target)) {
+    const url = new URL(target);
+    url.searchParams.set('query', query);
+    url.searchParams.set('offset', String(offset));
+    url.searchParams.set('count', String(count));
+    return url.toString();
+  }
+
+  const params = new URLSearchParams();
+  params.set('query', query);
+  params.set('offset', String(offset));
+  params.set('count', String(count));
+  const separator = target.indexOf('?') >= 0 ? '&' : '?';
+  return `${target}${separator}${params.toString()}`;
 };
 
 export type LibraryImage = Icon | 'loading' | IndexRange;

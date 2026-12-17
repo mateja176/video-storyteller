@@ -63,7 +63,13 @@ import {
   RichUtils,
 } from 'draft-js';
 import { debounce } from 'lodash';
-import { ExtendedLoadingStatus, WithStoryId, workspaceClassName } from 'models';
+import {
+  ExtendedLoadingStatus,
+  MediaItem,
+  mediaItemToStorageFile,
+  WithStoryId,
+  workspaceClassName,
+} from 'models';
 import { Images } from 'pages/Images';
 import panzoom, { PanZoom } from 'panzoom';
 import { listItemProps } from 'props';
@@ -86,22 +92,28 @@ import {
   WhatsappIcon as Whatsapp,
   WhatsappShareButton,
 } from 'react-share';
-import { analytics } from 'services';
+import { analytics, api, authService } from 'services';
 import {
   createAddStory,
   createFetchStory,
+  createFile,
+  createMergeMediaUrls,
   createSaveStory,
   createSetCurrentStoryId,
   createSetDurations,
   createSetSnackbar,
   createToggleTheatricalMode,
   createUpdateStory,
+  resolveMediaUrl,
+  selectAuthStatus,
   selectCurrentStory,
   selectCurrentStoryId,
   selectDurations,
   selectFetchStoriesStatus,
   selectFetchStoryStatus,
   selectIsAuthor,
+  selectIsSignedIn,
+  selectMediaUrls,
   selectSaveStoryStatus,
   selectStories,
   selectTheatricalMode,
@@ -233,6 +245,8 @@ const Canvas: React.FC<CanvasProps> = ({
     setCurrentStoryId,
     addStory,
     fetchStory,
+    mergeMediaUrls,
+    addFile,
   } = useStoreActions({
     addStory: createAddStory,
     toggleTheatricalMode: createToggleTheatricalMode,
@@ -242,9 +256,14 @@ const Canvas: React.FC<CanvasProps> = ({
     setSnackbar: createSetSnackbar,
     setCurrentStoryId: createSetCurrentStoryId,
     fetchStory: createFetchStory.request,
+    mergeMediaUrls: createMergeMediaUrls,
+    addFile: createFile,
   });
 
   const stories = useStoreSelector(selectStories);
+  const mediaUrls = useStoreSelector(selectMediaUrls);
+  const isSignedIn = useStoreSelector(selectIsSignedIn);
+  const authStatus = useStoreSelector(selectAuthStatus);
 
   const currentStoryId = useStoreSelector(selectCurrentStoryId);
   const currentStory = useStoreSelector(selectCurrentStory);
@@ -544,7 +563,18 @@ const Canvas: React.FC<CanvasProps> = ({
 
   const isAuthor = useStoreSelector(selectIsAuthor);
 
-  const { selectAudio, uploadError, uploadPercentage } = useAudioUpload(uid);
+  const handleAudioUploaded = React.useCallback(
+    (item: MediaItem) => {
+      mergeMediaUrls({ [item.mediaRef]: item.downloadUrl });
+      addFile(mediaItemToStorageFile(item));
+    },
+    [mergeMediaUrls, addFile],
+  );
+
+  const { selectAudio, uploadError, uploadPercentage } = useAudioUpload(
+    uid,
+    handleAudioUploaded,
+  );
   const uploading = uploadPercentage !== null;
 
   const [deleteModeOn, setDeleteModeOn] = React.useState(false);
@@ -611,6 +641,45 @@ const Canvas: React.FC<CanvasProps> = ({
   });
 
   const audioSrc = useSelector(selectAudioSrc);
+  const resolvedAudioSrc = resolveMediaUrl(audioSrc, mediaUrls);
+
+  const handleHiddenAudioRef = React.useCallback(
+    (element: HTMLAudioElement | null) => {
+      if (element) {
+        setAudioElement(element);
+      }
+    },
+    [],
+  );
+
+  const refreshedMediaRefs = React.useRef<{ [ref: string]: boolean }>({});
+  const refreshMediaRef = React.useCallback(
+    (ref: string) => {
+      if (!isSignedIn || !currentStoryId || refreshedMediaRefs.current[ref]) {
+        return;
+      }
+      const match = /^media:\/\/(image|audio)\/([A-Za-z0-9_-]{1,128})$/.exec(
+        ref,
+      );
+      if (!match) {
+        return;
+      }
+      // eslint-disable-next-line
+      refreshedMediaRefs.current = {
+        ...refreshedMediaRefs.current,
+        [ref]: true,
+      };
+      const kind = match[1] as 'image' | 'audio';
+      const assetId = match[2];
+      api
+        .refreshStoryMediaUrl(currentStoryId, kind, assetId)
+        .then(({ url }) => {
+          mergeMediaUrls({ [ref]: url });
+        })
+        .catch(() => undefined);
+    },
+    [isSignedIn, currentStoryId, mergeMediaUrls],
+  );
 
   const { deleteAll } = React.useContext(Context);
 
@@ -653,12 +722,36 @@ const Canvas: React.FC<CanvasProps> = ({
     }
   }, [currentStoryId, pathStoryId, storyUrl]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  const lastFetchRef = React.useRef<{
+    storyId: string;
+    isSignedIn: boolean;
+  } | null>(null);
+
   React.useEffect(() => {
-    const pathStory = stories.find(({ id }) => id === pathStoryId);
-    if (fetchStoryStatus === 'not started' && pathStoryId && !pathStory) {
-      fetchStory(pathStoryId);
+    if (!pathStoryId) {
+      return;
     }
-  }, [fetchStoryStatus, stories, pathStoryId, fetchStory]);
+    const pathStory = stories.find(({ id }) => id === pathStoryId);
+    if (pathStory) {
+      return;
+    }
+    if (authStatus === 'in progress') {
+      return;
+    }
+    if (authStatus === 'not started' && authService.getBearerToken()) {
+      return;
+    }
+    if (
+      lastFetchRef.current &&
+      lastFetchRef.current.storyId === pathStoryId &&
+      lastFetchRef.current.isSignedIn === isSignedIn
+    ) {
+      return;
+    }
+    // eslint-disable-next-line
+    lastFetchRef.current = { storyId: pathStoryId, isSignedIn };
+    fetchStory(pathStoryId);
+  }, [authStatus, isSignedIn, stories, pathStoryId, fetchStory]);
 
   const canShare = !!currentStory && currentStory.isPublic;
 
@@ -669,8 +762,8 @@ const Canvas: React.FC<CanvasProps> = ({
     ...storyMonitorState,
     name: storyName,
     durations,
-    audioId: audioElement ? audioElement.id : '',
-    audioSrc: audioElement ? audioSrc : '',
+    audioId: selectedAudioId,
+    audioSrc: selectedAudioId ? audioSrc : '',
   };
 
   const hasStoryChanged = !equals(currentStory, storyState);
@@ -696,6 +789,27 @@ const Canvas: React.FC<CanvasProps> = ({
 
   const displaySidebar = !theatricalMode;
 
+  if (pathStoryId && !currentStory && fetchStoryStatus === 'failed') {
+    return (
+      <Box
+        display="flex"
+        flexDirection="column"
+        alignItems="center"
+        justifyContent="center"
+        height="100%"
+        p={4}
+        role="alert"
+      >
+        <Typography variant="h4" gutterBottom>
+          Story unavailable
+        </Typography>
+        <Typography variant="body1" color="textSecondary">
+          This story could not be found or is no longer public.
+        </Typography>
+      </Box>
+    );
+  }
+
   return (
     <Box
       display="flex"
@@ -704,6 +818,20 @@ const Canvas: React.FC<CanvasProps> = ({
         cursor: deleteModeOn ? 'not-allowed' : 'default',
       }}
     >
+      {selectedAudioId &&
+        resolvedAudioSrc &&
+        rightDrawerOccupant !== 'audio' && (
+          // eslint-disable-next-line jsx-a11y/media-has-caption
+          <audio
+            key={`${selectedAudioId}:${resolvedAudioSrc}`}
+            ref={handleHiddenAudioRef}
+            id={selectedAudioId}
+            src={resolvedAudioSrc}
+            preload="metadata"
+            style={{ display: 'none' }}
+            onError={() => refreshMediaRef(audioSrc)}
+          />
+        )}
       <Tour />
       {shouldPromptToSave && <Prompt message={confirmNavigationMessage} />}
       <Drawer
@@ -1051,37 +1179,39 @@ const Canvas: React.FC<CanvasProps> = ({
                           height: '100%',
                         }}
                       >
-                        <OptionWithPopover
-                          title="Click to enter new story name"
-                          disabled={storyLoading}
-                          Icon={NoteAdd}
-                          initialValue=""
-                          text="New story"
-                          submitText="Create"
-                          placeholder="New story"
-                          onSubmit={(value) => {
-                            const newStoryId = v4();
+                        {isSignedIn && (
+                          <OptionWithPopover
+                            title="Click to enter new story name"
+                            disabled={storyLoading}
+                            Icon={NoteAdd}
+                            initialValue=""
+                            text="New story"
+                            submitText="Create"
+                            placeholder="New story"
+                            onSubmit={(value) => {
+                              const newStoryId = v4();
 
-                            const newStory: StoryWithId = {
-                              id: newStoryId,
-                              name: value,
-                              actions: [],
-                              durations: [],
-                              isPublic: false,
-                              authorId: uid,
-                              audioId: '',
-                              audioSrc: '',
-                            };
+                              const newStory: StoryWithId = {
+                                id: newStoryId,
+                                name: value,
+                                actions: [],
+                                durations: [],
+                                isPublic: false,
+                                authorId: uid,
+                                audioId: '',
+                                audioSrc: '',
+                              };
 
-                            addStory(newStory);
-                            setCurrentStoryId({
-                              currentStoryId: newStoryId,
-                            });
+                              addStory(newStory);
+                              setCurrentStoryId({
+                                currentStoryId: newStoryId,
+                              });
 
-                            saveStory(newStory);
-                          }}
-                        />
-                        {currentStory && (
+                              saveStory(newStory);
+                            }}
+                          />
+                        )}
+                        {isSignedIn && currentStory && (
                           <OptionWithPopover
                             title="Click to enter duplicate's name"
                             disabled={storyLoading}
@@ -1096,8 +1226,8 @@ const Canvas: React.FC<CanvasProps> = ({
                                 id: v4(),
                                 name: value,
                                 durations,
-                                audioId: audioElement ? audioElement.id : '',
-                                audioSrc: audioElement ? audioSrc : '',
+                                audioId: selectedAudioId,
+                                audioSrc: selectedAudioId ? audioSrc : '',
                                 isPublic: false,
                                 authorId: uid,
                               };
@@ -1218,7 +1348,7 @@ const Canvas: React.FC<CanvasProps> = ({
                             fetchStoriesStatus === 'in progress'
                           }
                         >
-                          <Tooltip title="Anyone with the story link can view it while it is public. Copied image and audio links may still work after you unpublish the story.">
+                          <Tooltip title="Anyone with the story link can view it while it is public. Unpublishing immediately revokes public access to the story and its media.">
                             <FormControlLabel
                               label="Public"
                               labelPlacement="start"
@@ -1535,14 +1665,19 @@ const Canvas: React.FC<CanvasProps> = ({
                               block: { downloadUrl, name },
                             },
                           } = blockState;
+                          const resolvedImageSrc = resolveMediaUrl(
+                            downloadUrl,
+                            mediaUrls,
+                          );
 
                           return (
                             <img
-                              src={downloadUrl}
+                              src={resolvedImageSrc}
                               alt={name}
                               draggable={false}
                               width="100%"
                               height="100%"
+                              onError={() => refreshMediaRef(downloadUrl)}
                             />
                           );
                         }

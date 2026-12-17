@@ -12,6 +12,7 @@ export interface AudioBlockProps extends Required<Pick<AudioProps, 'src'>> {
   id: StorageFile['name'];
   selectedId: StorageFile['name'];
   name: string;
+  mediaRef?: string;
   setAudioElement: (e: AudioElement) => void;
   setAudio: CreateSetAudio;
 }
@@ -22,6 +23,7 @@ const AudioBlock: React.FC<AudioBlockProps> = ({
   setAudioElement,
   setAudio,
   src,
+  mediaRef,
   name,
 }) => {
   const audioRef = React.useRef<AudioElement>(null);
@@ -43,7 +45,7 @@ const AudioBlock: React.FC<AudioBlockProps> = ({
         if (!isActive) {
           setAudioElement(audioRef.current);
 
-          setAudio({ downloadUrl: src, id });
+          setAudio({ downloadUrl: mediaRef || src, id });
         }
       }}
       style={{ cursor: 'pointer' }}

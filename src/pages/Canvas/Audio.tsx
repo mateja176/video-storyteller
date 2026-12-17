@@ -35,17 +35,20 @@ const Audio: React.FC<AudioProps> = ({ setAudioElement, openAudioUpload }) => {
   return (
     <Box py={3}>
       {audio.length ? (
-        audio.map(({ name: id, downloadUrl, customMetadata: { name } }) => (
-          <AudioBlock
-            id={id}
-            selectedId={selectedAudioId}
-            key={downloadUrl}
-            src={downloadUrl}
-            name={name}
-            setAudioElement={setAudioElement}
-            setAudio={setAudio}
-          />
-        ))
+        audio.map(
+          ({ name: id, downloadUrl, mediaRef, customMetadata: { name } }) => (
+            <AudioBlock
+              id={id}
+              selectedId={selectedAudioId}
+              key={id}
+              src={downloadUrl}
+              mediaRef={mediaRef}
+              name={name}
+              setAudioElement={setAudioElement}
+              setAudio={setAudio}
+            />
+          ),
+        )
       ) : (
         <Box mx={3}>
           <Button onClick={openAudioUpload}>Open audio upload</Button>

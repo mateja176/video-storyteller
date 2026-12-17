@@ -1,6 +1,0 @@
-{
-  "projects": {
-    "default": "video-storyteller-dev",
-    "prod": "video-storyteller"
-  }
-}

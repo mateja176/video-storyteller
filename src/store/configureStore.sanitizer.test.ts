@@ -25,20 +25,28 @@ const withNodeEnv = (nodeEnv: string, fn: () => void): void => {
 };
 
 describe('LogRocket sanitizers', () => {
-  it('redacts IconFinder tokens from actions and state', () => {
+  it('redacts IconFinder and OAuth tokens from actions and state', () => {
     const action = sanitizeLogRocketAction({
       type: 'libraryImages/fetch/request',
       payload: {
         query: 'cat',
         token: 'synthetic-oauth-access-token',
         access_token: 'synthetic-oauth-access-token',
-        headers: { Authorization: 'Bearer synthetic-firebase-id-token' },
+        idToken: 'synthetic-cognito-id-token',
+        id_token: 'synthetic-cognito-id-token-snake',
+        code_verifier: 'synthetic-pkce-verifier',
+        codeVerifier: 'synthetic-pkce-verifier-camel',
+        headers: { Authorization: 'Bearer synthetic-bearer-token' },
       },
     });
     expect(action.payload).toEqual({
       query: 'cat',
       token: '[redacted]',
       access_token: '[redacted]',
+      idToken: '[redacted]',
+      id_token: '[redacted]',
+      code_verifier: '[redacted]',
+      codeVerifier: '[redacted]',
       headers: { Authorization: '[redacted]' },
     });
 
@@ -53,7 +61,7 @@ describe('LogRocket sanitizers', () => {
     expect(state.imageLibrary.images).toEqual({ 0: 'loading' });
   });
 
-  it('redacts nested Firebase Auth tokens and headers in actions and arrays', () => {
+  it('redacts nested auth tokens and headers in actions and arrays', () => {
     const action = sanitizeLogRocketAction({
       type: 'auth/state/change',
       payload: {
@@ -61,14 +69,16 @@ describe('LogRocket sanitizers', () => {
         displayName: 'Ada Lovelace',
         stsTokenManager: {
           apiKey: 'synthetic-api-key',
-          accessToken: 'synthetic-firebase-id-token',
-          refreshToken: 'synthetic-firebase-refresh-token',
+          accessToken: 'synthetic-session-id-token',
+          refreshToken: 'synthetic-session-refresh-token',
           expirationTime: 1700000000000,
         },
         credentials: [
           {
             accessToken: 'synthetic-nested-access-token',
             refreshToken: 'synthetic-nested-refresh-token',
+            id_token: 'synthetic-nested-id-token',
+            code_verifier: 'synthetic-nested-verifier',
             client_secret: 'synthetic-client-secret',
             headers: {
               authorization: 'Bearer synthetic-lowercase-header-token',
@@ -88,6 +98,8 @@ describe('LogRocket sanitizers', () => {
         {
           accessToken: '[redacted]',
           refreshToken: '[redacted]',
+          id_token: '[redacted]',
+          code_verifier: '[redacted]',
           client_secret: '[redacted]',
           headers: {
             authorization: '[redacted]',
@@ -101,7 +113,7 @@ describe('LogRocket sanitizers', () => {
     expect(serialized).not.toContain('synthetic-');
   });
 
-  it('redacts nested Firebase Auth tokens in state while keeping non-secret fields', () => {
+  it('redacts nested auth tokens in state while keeping non-secret fields', () => {
     const state = sanitizeLogRocketState({
       auth: {
         status: 'completed',
@@ -113,8 +125,10 @@ describe('LogRocket sanitizers', () => {
             refreshToken: 'synthetic-state-refresh-token',
             expirationTime: 1700000000000,
           },
+          idToken: 'synthetic-direct-id-token',
           accessToken: 'synthetic-direct-access-token',
           refreshToken: 'synthetic-direct-refresh-token',
+          codeVerifier: 'synthetic-direct-verifier',
         },
       },
       requests: [
@@ -135,8 +149,10 @@ describe('LogRocket sanitizers', () => {
           uid: 'user-1',
           email: 'ada@example.com',
           stsTokenManager: '[redacted]',
+          idToken: '[redacted]',
           accessToken: '[redacted]',
           refreshToken: '[redacted]',
+          codeVerifier: '[redacted]',
         },
       },
       requests: [
@@ -177,9 +193,9 @@ describe('LogRocket sanitizers', () => {
   it('strips Authorization headers from network requests', () => {
     const request = sanitizeLogRocketNetworkRequest({
       reqId: '1',
-      url: 'https://example.test/iconfinderSearch?query=cat',
+      url: 'https://example.test/api/iconfinder/search?query=cat',
       headers: {
-        Authorization: 'Bearer synthetic-firebase-id-token',
+        Authorization: 'Bearer synthetic-bearer-token',
         Accept: 'application/json',
       },
       method: 'GET',
@@ -187,7 +203,9 @@ describe('LogRocket sanitizers', () => {
 
     expect(request.headers.Authorization).toBe('[redacted]');
     expect(request.headers.Accept).toBe('application/json');
-    expect(request.url).toBe('https://example.test/iconfinderSearch?query=cat');
+    expect(request.url).toBe(
+      'https://example.test/api/iconfinder/search?query=cat',
+    );
   });
 });
 

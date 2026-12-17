@@ -5,8 +5,6 @@ import {
   AuthAction,
   canvas,
   CanvasAction,
-  count,
-  CountAction,
   imageLibrary,
   ImageLibraryAction,
   images,
@@ -26,7 +24,6 @@ import {
 } from './slices';
 
 export type Action =
-  | CountAction
   | ThemeAction
   | AuthAction
   | SnackbarAction
@@ -39,7 +36,6 @@ export type Action =
   | ImageLibraryAction;
 
 const actionReducerMap = {
-  count,
   theme,
   auth,
   snackbar,

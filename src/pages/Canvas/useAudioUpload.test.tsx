@@ -1,17 +1,15 @@
 import { act, fireEvent, render } from '@testing-library/react';
+import { MediaItem } from 'models';
 import React from 'react';
-import { putString } from 'rxfire/storage';
-import { Subject } from 'rxjs';
-import { readFileAsDataUrl } from 'utils/files';
+import { api, uploadBinaryWithProgress } from 'services';
 import { useAudioUpload } from './useAudioUpload';
 
 jest.mock('services', () => ({
-  firebase: { storage: () => ({ ref: jest.fn() }) },
-}));
-jest.mock('rxfire/storage', () => ({ putString: jest.fn() }));
-jest.mock('utils/files', () => ({
-  ...jest.requireActual('utils/files'),
-  readFileAsDataUrl: jest.fn(),
+  api: {
+    createUploadUrl: jest.fn(),
+    completeUpload: jest.fn(),
+  },
+  uploadBinaryWithProgress: jest.fn(),
 }));
 
 const audio = new File(['audio data'], 'track.wav', { type: 'audio/wav' });
@@ -21,12 +19,31 @@ const oversizedAudio = new File(['audio data'], 'huge.wav', {
 });
 Object.defineProperty(oversizedAudio, 'size', { value: 50 * 1024 * 1024 + 1 });
 const unsupported = new File(['text'], 'notes.txt', { type: 'text/plain' });
-const mockPut = putString as jest.Mock;
-const mockRead = readFileAsDataUrl as jest.Mock;
 
-const UploadProbe = () => {
+const mockCreateUploadUrl = api.createUploadUrl as jest.Mock;
+const mockCompleteUpload = api.completeUpload as jest.Mock;
+const mockUploadBinary = uploadBinaryWithProgress as jest.Mock;
+
+const completedItem: MediaItem = {
+  id: 'audio-1',
+  kind: 'audio',
+  name: 'track.wav',
+  contentType: 'audio/wav',
+  size: audio.size,
+  mediaRef: 'media://audio/audio-1',
+  downloadUrl: 'https://media.example.test/audio-1',
+  createdAt: '2026-12-17T18:00:00.000Z',
+  updatedAt: '2026-12-17T18:00:00.000Z',
+};
+
+const UploadProbe = ({
+  onUploaded,
+}: {
+  onUploaded?: (item: MediaItem) => void;
+}) => {
   const { selectAudio, uploadError, uploadPercentage } = useAudioUpload(
     'owner',
+    onUploaded,
   );
   return (
     <>
@@ -63,11 +80,23 @@ const UploadProbe = () => {
 };
 
 beforeEach(() => {
-  mockPut.mockReset();
-  mockRead.mockReset().mockResolvedValue('data:audio/wav;base64,dGVzdA==');
+  mockCreateUploadUrl.mockReset().mockResolvedValue({
+    assetId: 'audio-1',
+    kind: 'audio',
+    mediaRef: 'media://audio/audio-1',
+    uploadUrl: 'https://upload.example.test/audio-1',
+    method: 'PUT',
+    requiredHeaders: {
+      'Content-Type': 'audio/wav',
+      'Content-Length': String(audio.size),
+    },
+    expiresAt: '2026-12-17T18:30:00.000Z',
+  });
+  mockCompleteUpload.mockReset().mockResolvedValue({ item: completedItem });
+  mockUploadBinary.mockReset();
 });
 
-it('ignores empty drops and rejects invalid audio before reading it', () => {
+it('ignores empty drops and rejects invalid audio before requesting an upload URL', () => {
   const { getByText, getByRole } = render(<UploadProbe />);
   fireEvent.click(getByText('Empty drop'));
   expect(getByRole('status')).toBeEmpty();
@@ -79,14 +108,38 @@ it('ignores empty drops and rejects invalid audio before reading it', () => {
   expect(getByRole('status')).toHaveTextContent(
     'huge.wav exceeds the 50 MiB limit.',
   );
-  expect(mockRead).not.toHaveBeenCalled();
+  expect(mockCreateUploadUrl).not.toHaveBeenCalled();
 });
 
-it('uploads valid audio from a mixed selection and allows retry after a failed upload', async () => {
-  const failed = new Subject();
-  const retried = new Subject();
-  mockPut.mockReturnValueOnce(failed).mockReturnValueOnce(retried);
-  const { getByText, getByRole } = render(<UploadProbe />);
+it('uploads valid audio from a mixed selection with progress and allows retry after failure', async () => {
+  const controls: {
+    progress?: (pct: number) => void;
+    resolve?: () => void;
+    reject?: (err: Error) => void;
+  } = {};
+
+  mockUploadBinary
+    .mockImplementationOnce(({ onProgress }) => {
+      // eslint-disable-next-line
+      controls.progress = onProgress;
+      return new Promise<void>((_, reject) => {
+        // eslint-disable-next-line
+        controls.reject = reject;
+      });
+    })
+    .mockImplementationOnce(({ onProgress }) => {
+      // eslint-disable-next-line
+      controls.progress = onProgress;
+      return new Promise<void>((resolve) => {
+        // eslint-disable-next-line
+        controls.resolve = resolve;
+      });
+    });
+
+  const onUploaded = jest.fn();
+  const { getByText, getByRole } = render(
+    <UploadProbe onUploaded={onUploaded} />,
+  );
   const choose = getByText('Choose audio');
 
   await act(async () => {
@@ -94,13 +147,26 @@ it('uploads valid audio from a mixed selection and allows retry after a failed u
   });
   expect(getByRole('status')).toHaveTextContent('unsupported file type');
   expect(choose).toBeDisabled();
-  expect(mockRead).toHaveBeenCalledTimes(1);
-  expect(mockRead).toHaveBeenCalledWith(audio);
-  expect(mockPut).toHaveBeenCalledTimes(1);
-  act(() => failed.next({ bytesTransferred: 1, totalBytes: 2 }));
+  expect(mockCreateUploadUrl).toHaveBeenCalledTimes(1);
+  expect(mockCreateUploadUrl).toHaveBeenCalledWith({
+    kind: 'audio',
+    filename: 'track.wav',
+    contentType: 'audio/wav',
+    size: audio.size,
+  });
+  expect(mockUploadBinary).toHaveBeenCalledTimes(1);
+
+  act(() => {
+    if (controls.progress) {
+      controls.progress(50);
+    }
+  });
   expect(getByText('50%')).toBeInTheDocument();
+
   await act(async () => {
-    failed.error(new Error('upload failed'));
+    if (controls.reject) {
+      controls.reject(new Error('upload failed'));
+    }
   });
 
   expect(choose).toBeEnabled();
@@ -108,24 +174,37 @@ it('uploads valid audio from a mixed selection and allows retry after a failed u
     'Choose the audio file again to retry.',
   );
   expect(getByText('idle')).toBeInTheDocument();
+  expect(onUploaded).not.toHaveBeenCalled();
 
   await act(async () => {
     fireEvent.click(choose);
   });
   expect(getByRole('status')).toBeEmpty();
-  expect(mockPut).toHaveBeenCalledTimes(2);
-  act(() => retried.next({ bytesTransferred: 2, totalBytes: 2 }));
+  expect(mockUploadBinary).toHaveBeenCalledTimes(2);
+
+  act(() => {
+    if (controls.progress) {
+      controls.progress(100);
+    }
+  });
   expect(choose).toBeDisabled();
+
   await act(async () => {
-    retried.complete();
+    if (controls.resolve) {
+      controls.resolve();
+    }
   });
   expect(choose).toBeEnabled();
+  expect(mockCompleteUpload).toHaveBeenCalledWith({
+    kind: 'audio',
+    assetId: 'audio-1',
+  });
+  expect(onUploaded).toHaveBeenCalledWith(completedItem);
 });
 
-it('resets progress after a file-read error and lets the user choose the same audio again', async () => {
-  mockRead.mockRejectedValueOnce(new Error('read failed'));
-  const retried = new Subject();
-  mockPut.mockReturnValue(retried);
+it('resets progress after an upload-url error and lets the user choose the same audio again', async () => {
+  mockCreateUploadUrl.mockRejectedValueOnce(new Error('network down'));
+  mockUploadBinary.mockResolvedValueOnce(undefined);
   const { getByText, getByRole } = render(<UploadProbe />);
   const choose = getByText('Choose audio');
 
@@ -133,18 +212,15 @@ it('resets progress after a file-read error and lets the user choose the same au
     fireEvent.click(choose);
   });
   expect(getByRole('status')).toHaveTextContent(
-    'Could not read track.wav. Choose the audio file again to retry.',
+    'Could not upload track.wav. Choose the audio file again to retry.',
   );
   expect(choose).toBeEnabled();
   expect(getByText('idle')).toBeInTheDocument();
-  expect(mockPut).not.toHaveBeenCalled();
+  expect(mockUploadBinary).not.toHaveBeenCalled();
 
   await act(async () => {
     fireEvent.click(choose);
   });
-  expect(mockPut).toHaveBeenCalledTimes(1);
-  await act(async () => {
-    retried.complete();
-  });
+  expect(mockUploadBinary).toHaveBeenCalledTimes(1);
   expect(choose).toBeEnabled();
 });

@@ -7,6 +7,7 @@ import {
   WithId,
 } from 'models';
 import { Action } from 'redux';
+import { BehaviorSubject } from 'rxjs';
 import { PayloadAction } from 'typesafe-actions';
 import {
   DropImageAction,
@@ -128,8 +129,22 @@ type AnalyticsEvent = AnalyticsEventWithoutPayload | AnalyticsEventWithPayload;
 const hasPayload = (e: AnalyticsEvent): e is AnalyticsEventWithPayload =>
   'payload' in e;
 
-const init: typeof mixpanel['init'] = token => mixpanel.init(token);
-const identify: typeof mixpanel['identify'] = token => mixpanel.identify(token);
+const initialized$ = new BehaviorSubject<boolean>(false);
+
+const init = (token: string): void => {
+  if (!token) {
+    return;
+  }
+  mixpanel.init(token);
+  initialized$.next(true);
+};
+
+const identify: typeof mixpanel['identify'] = token => {
+  if (!initialized$.getValue()) {
+    return;
+  }
+  mixpanel.identify(token);
+};
 
 export const analytics = {
   init,
@@ -137,6 +152,9 @@ export const analytics = {
   identify,
 
   logEvent: (event: AnalyticsEvent) => {
+    if (!initialized$.getValue()) {
+      return;
+    }
     if (hasPayload(event)) {
       mixpanel.track(event.type, event.payload);
     } else {
@@ -145,6 +163,9 @@ export const analytics = {
   },
 
   setUserProperties: (props: UserProperties) => {
+    if (!initialized$.getValue()) {
+      return;
+    }
     mixpanel.people.set(props);
   },
 };

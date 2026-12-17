@@ -38,40 +38,39 @@ export type FetchFilesFailureAction = ReturnType<CreateFetchFilesFailure>;
 export type FetchFilesAction = ActionType<CreateFetchFiles>;
 
 export type StorageAction = AddFileAction | FetchFilesAction;
-export type StorageReducerAction = AddFileAction | FetchFilesRequestAction;
 
-export const storage = createReducer(initialStorageState)<StorageReducerAction>(
-  {
-    'storage/file/fetch/request': (state) => ({ ...state, filesLoading: true }),
-    'storage/file/add': (state, { payload }) => {
-      const [type] = payload.contentType.split('/');
-      const key: keyof StorageState = type === 'audio' ? 'audio' : 'images';
+export const storage = createReducer(initialStorageState)<StorageAction>({
+  'storage/file/fetch/request': (state) => ({ ...state, filesLoading: true }),
+  'storage/file/fetch/success': (state) => ({ ...state, filesLoading: false }),
+  'storage/file/fetch/failure': (state) => ({ ...state, filesLoading: false }),
+  'storage/file/add': (state, { payload }) => {
+    const [type] = payload.contentType.split('/');
+    const key: 'audio' | 'images' = type === 'audio' ? 'audio' : 'images';
+    const normalizedFile: StorageFile =
+      key === 'images'
+        ? {
+            ...payload,
+            customMetadata: {
+              ...payload.customMetadata,
+              width: Number(payload.customMetadata.width),
+              height: Number(payload.customMetadata.height),
+            },
+          }
+        : payload;
+    const withoutExisting = state[key].filter(
+      ({ name }) => name !== payload.name,
+    );
 
-      return {
-        ...state,
-        filesLoading: false,
-        [key]: state[key].find(({ name }) => name === payload.name)
-          ? state[key]
-          : state[key]
-              .concat(
-                key === 'images'
-                  ? {
-                      ...payload,
-                      customMetadata: {
-                        ...payload.customMetadata,
-                        width: Number(payload.customMetadata.width),
-                        height: Number(payload.customMetadata.height),
-                      },
-                    }
-                  : payload,
-              )
-              .sort((left, right) =>
-                new Date(left.updated).getTime() <
-                new Date(right.updated).getTime()
-                  ? 1
-                  : -1,
-              ),
-      };
-    },
+    return {
+      ...state,
+      filesLoading: false,
+      [key]: withoutExisting
+        .concat(normalizedFile)
+        .sort((left, right) =>
+          new Date(left.updated).getTime() < new Date(right.updated).getTime()
+            ? 1
+            : -1,
+        ),
+    };
   },
-);
+});

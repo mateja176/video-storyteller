@@ -8,10 +8,15 @@ import { createReducer, toObject } from 'utils';
 
 export type Durations = number[];
 
+export interface MediaUrlRecord {
+  [ref: string]: string;
+}
+
 export interface CanvasState {
   saveStoryStatus: ExtendedLoadingStatus;
   durations: Durations;
   stories: StoryWithId[];
+  mediaUrls: MediaUrlRecord;
   fetchStoryStatus: ExtendedLoadingStatus;
   fetchStoriesStatus: ExtendedLoadingStatus;
   currentStoryId: StoryWithId['id'];
@@ -21,10 +26,33 @@ export const initialCanvasState: CanvasState = {
   saveStoryStatus: 'not started',
   durations: [],
   stories: [],
+  mediaUrls: {},
   fetchStoryStatus: 'not started',
   fetchStoriesStatus: 'not started',
   currentStoryId: '',
 };
+
+export const resolveMediaUrl = (
+  ref: string,
+  mediaUrls: MediaUrlRecord,
+): string => {
+  if (!ref) {
+    return '';
+  }
+  if (ref.indexOf('media://') === 0) {
+    return mediaUrls[ref] || '';
+  }
+  return ref;
+};
+
+export const mergeMediaUrlsType = 'canvas/mediaUrls/merge';
+export const createMergeMediaUrls = createAction(
+  mergeMediaUrlsType,
+  (payload: MediaUrlRecord) => payload,
+)();
+export type CreateMergeMediaUrls = typeof createMergeMediaUrls;
+export type MergeMediaUrlsAction = ReturnType<CreateMergeMediaUrls>;
+
 export const setDurationsType = 'canvas/durations/set';
 export const createSetDurations = createAction(
   setDurationsType,
@@ -137,6 +165,7 @@ export type CreateSetCurrentStoryId = typeof createSetCurrentStoryId;
 export type SetCurrentStoryIdAction = ReturnType<CreateSetCurrentStoryId>;
 
 export type CanvasAction =
+  | MergeMediaUrlsAction
   | SubscribeToStoriesAction
   | AddStoryAction
   | SetOneAction
@@ -148,7 +177,24 @@ export type CanvasAction =
   | SaveStoryAction
   | UpdateStoryAction;
 
+const upsertStory = (
+  stories: StoryWithId[],
+  story: StoryWithId,
+): StoryWithId[] => {
+  const storyIndex = stories.findIndex(({ id }) => id === story.id);
+  return storyIndex > -1
+    ? update(storyIndex, story, stories)
+    : [story].concat(stories);
+};
+
 export const canvas = createReducer(initialCanvasState)<CanvasAction>({
+  'canvas/mediaUrls/merge': (state, { payload }) => ({
+    ...state,
+    mediaUrls: {
+      ...state.mediaUrls,
+      ...payload,
+    },
+  }),
   'canvas/stories/subscribe/request': (state) => ({
     ...state,
     fetchStoriesStatus: 'in progress',
@@ -161,23 +207,13 @@ export const canvas = createReducer(initialCanvasState)<CanvasAction>({
     ...state,
     fetchStoriesStatus: 'failed',
   }),
-  'canvas/story/add': (state, { payload: story }) => {
-    const storyIndex = state.stories.findIndex(({ id }) => id === story.id);
-
-    return storyIndex > -1
-      ? { ...state, stories: update(storyIndex, story, state.stories) }
-      : {
-          ...state,
-          stories: [story].concat(state.stories),
-        };
-  },
+  'canvas/story/add': (state, { payload: story }) => ({
+    ...state,
+    stories: upsertStory(state.stories, story),
+  }),
   'canvas/stories/SetOne': (state, { payload }) => ({
     ...state,
-    stories: update(
-      state.stories.findIndex((story) => story.id === payload.id),
-      payload,
-      state.stories,
-    ),
+    stories: upsertStory(state.stories, payload),
   }),
   'canvas/stories/deleteOne': (state, { payload: { id } }) => ({
     ...state,
@@ -194,7 +230,7 @@ export const canvas = createReducer(initialCanvasState)<CanvasAction>({
   'canvas/stories/fetchOne/success': (state, { payload: story }) => ({
     ...state,
     fetchStoryStatus: 'completed',
-    stories: state.stories.concat(story),
+    stories: upsertStory(state.stories, story),
   }),
   'canvas/stories/fetchOne/failure': (state) => ({
     ...state,

@@ -22,6 +22,10 @@ export const selectStories = createSelector(
   selectCanvas,
   ({ stories }) => stories,
 );
+export const selectMediaUrls = createSelector(
+  selectCanvas,
+  ({ mediaUrls }) => mediaUrls,
+);
 export const selectCurrentStoryId = createSelector(
   selectCanvas,
   ({ currentStoryId }) => currentStoryId,
