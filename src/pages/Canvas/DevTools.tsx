@@ -61,6 +61,7 @@ import {
 import {
   canStopPlayback,
   computePausedElapsedMs,
+  getNormalizedElapsedMs,
   isPlaybackStopped,
   planPlaybackStep,
   selectPlaybackCursor,
@@ -176,6 +177,16 @@ const StoryMonitor = ({
 
   const playTimeoutRef = React.useRef<NodeJS.Timeout | null>(null);
   const timeoutStartRef = React.useRef<number | null>(null);
+  const runningStepRef = React.useRef<{
+    storyId: string;
+    stateIndex: number;
+    startedAt: number;
+    baseElapsed: number;
+  } | null>(null);
+  const advancedTargetRef = React.useRef<{
+    storyId: string;
+    actionId: number;
+  } | null>(null);
   const timerTokenRef = React.useRef(0);
   const hasCompletedRunRef = React.useRef(false);
   const activeStoryIdRef = React.useRef(currentStoryId);
@@ -193,8 +204,11 @@ const StoryMonitor = ({
 
   const cancelPlayback = React.useCallback(() => {
     clearPendingTimer();
+    setRef(runningStepRef, null);
+    setRef(advancedTargetRef, null);
     setRef(hasCompletedRunRef, false);
     setIsPlaying(false);
+    setRef(elapsedTimeRef, initialElapsedTime);
     setElapsedTime(initialElapsedTime);
   }, [clearPendingTimer, setIsPlaying, setElapsedTime]);
 
@@ -294,9 +308,30 @@ const StoryMonitor = ({
   React.useEffect(() => {
     if (!isPlaying) {
       clearPendingTimer();
+      setRef(runningStepRef, null);
+      setRef(advancedTargetRef, null);
       setRef(hasCompletedRunRef, false);
       return undefined;
     }
+
+    const nowMs = Date.now();
+    const runningStep = runningStepRef.current;
+    const sameRunningStep =
+      runningStep !== null &&
+      runningStep.storyId === currentStoryId &&
+      runningStep.stateIndex === currentStateIndex;
+    const effectiveElapsed = sameRunningStep
+      ? computePausedElapsedMs(
+          runningStep!.baseElapsed,
+          runningStep!.startedAt,
+          nowMs,
+          currentDurationMs,
+        )
+      : elapsedTimeRef.current;
+    const hasAdvanced =
+      advancedTargetRef.current !== null &&
+      advancedTargetRef.current.storyId === currentStoryId &&
+      advancedTargetRef.current.actionId === currentActionId;
 
     const plan = planPlaybackStep({
       isPlaying,
@@ -307,14 +342,19 @@ const StoryMonitor = ({
         lastActiveActionId,
         currentDurationMs,
       },
-      elapsedTime: elapsedTimeRef.current,
+      elapsedTime: effectiveElapsed,
       isResetting: isResettingPlayback,
+      hasAdvanced,
     });
 
     if (plan.type === 'schedule') {
       setRef(hasCompletedRunRef, false);
+      setRef(advancedTargetRef, null);
       clearPendingTimer();
       const token = timerTokenRef.current;
+      const baseElapsed = sameRunningStep
+        ? effectiveElapsed
+        : getNormalizedElapsedMs(elapsedTimeRef.current);
 
       const timeout = setTimeout(() => {
         if (timerTokenRef.current !== token) {
@@ -323,6 +363,11 @@ const StoryMonitor = ({
 
         setRef(playTimeoutRef, null);
         setRef(timeoutStartRef, null);
+        setRef(runningStepRef, null);
+        setRef(advancedTargetRef, {
+          storyId: currentStoryId,
+          actionId: plan.nextActiveActionId,
+        });
 
         if (elapsedTimeRef.current !== initialElapsedTime) {
           setRef(elapsedTimeRef, initialElapsedTime);
@@ -333,18 +378,27 @@ const StoryMonitor = ({
         scrollByOneCard();
       }, plan.delayMs);
 
-      setRef(timeoutStartRef, Date.now());
+      setRef(timeoutStartRef, nowMs);
+      setRef(runningStepRef, {
+        storyId: currentStoryId,
+        stateIndex: currentStateIndex,
+        startedAt: nowMs,
+        baseElapsed,
+      });
       setRef(playTimeoutRef, timeout);
 
       return clearPendingTimer;
     }
 
     clearPendingTimer();
+    setRef(runningStepRef, null);
+    setRef(advancedTargetRef, null);
 
     if (plan.type === 'complete') {
       if (!hasCompletedRunRef.current) {
         setRef(hasCompletedRunRef, true);
         setIsPlaying(false);
+        setRef(elapsedTimeRef, initialElapsedTime);
         setElapsedTime(initialElapsedTime);
         setLastJumpedToActionId(plan.lastActiveActionId);
         analytics.logEvent({ type: 'completeStory' });
@@ -354,12 +408,14 @@ const StoryMonitor = ({
 
     if (plan.type === 'stop') {
       setIsPlaying(false);
+      setRef(elapsedTimeRef, initialElapsedTime);
       setElapsedTime(initialElapsedTime);
     }
 
     return undefined;
   }, [
     clearPendingTimer,
+    currentActionId,
     currentDurationMs,
     currentStateIndex,
     currentStoryId,
@@ -572,11 +628,16 @@ const StoryMonitor = ({
   const listItemIconStyle = createListItemIconStyle(theme);
 
   const toggleAction = (isActive: boolean) => (
-    isLastJumpedToAction: boolean,
+    isCurrentCursor: boolean,
   ) => (precedingAction?: ActionWithId) => (id: ActionWithId['id']) => {
     dispatch(ActionCreators.toggleAction(id));
 
-    if (isActive && isLastJumpedToAction) {
+    if (isActive && isCurrentCursor) {
+      setRef(runningStepRef, null);
+      setRef(advancedTargetRef, null);
+      setRef(elapsedTimeRef, initialElapsedTime);
+      setElapsedTime(initialElapsedTime);
+
       if (precedingAction) {
         setLastJumpedToActionId(precedingAction.id);
 
@@ -602,14 +663,24 @@ const StoryMonitor = ({
             aria-label="Pause story"
             button
             onClick={() => {
+              const runningStep = runningStepRef.current;
+              const matchesRunningStep =
+                runningStep !== null &&
+                runningStep.storyId === currentStoryId &&
+                runningStep.stateIndex === currentStateIndex;
               const nextElapsed = computePausedElapsedMs(
-                elapsedTime,
-                timeoutStartRef.current,
+                matchesRunningStep ? runningStep!.baseElapsed : elapsedTime,
+                matchesRunningStep
+                  ? runningStep!.startedAt
+                  : timeoutStartRef.current,
                 Date.now(),
                 currentDurationMs,
               );
 
               clearPendingTimer();
+              setRef(runningStepRef, null);
+              setRef(advancedTargetRef, null);
+              setRef(elapsedTimeRef, nextElapsed);
               setElapsedTime(nextElapsed);
               setIsPlaying(false);
 
@@ -635,7 +706,12 @@ const StoryMonitor = ({
               button
               disabled={!canPlay}
               onClick={() => {
+                if (!canPlay) {
+                  return;
+                }
+
                 setRef(hasCompletedRunRef, false);
+                setRef(advancedTargetRef, null);
                 setIsPlaying(true);
 
                 analytics.logEvent({ type: 'play' });
@@ -652,6 +728,10 @@ const StoryMonitor = ({
           button
           disabled={!canStop}
           onClick={() => {
+            if (!canStop) {
+              return;
+            }
+
             cancelPlayback();
 
             analytics.logEvent({ type: 'stop' });
@@ -922,6 +1002,7 @@ const StoryMonitor = ({
                       setLastJumpedToActionId(id);
 
                       if (currentActionId !== id) {
+                        setRef(elapsedTimeRef, initialElapsedTime);
                         setElapsedTime(initialElapsedTime);
                       }
 
@@ -969,7 +1050,7 @@ const StoryMonitor = ({
                           onClick={(e) => {
                             e.stopPropagation();
 
-                            toggleAction(isActive)(isLastJumpedToAction)(
+                            toggleAction(isActive)(isCurrentAction)(
                               precedingAction,
                             )(id);
                           }}

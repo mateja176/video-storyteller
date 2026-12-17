@@ -48,6 +48,7 @@ export interface PlaybackStepInput {
   selection: PlaybackStepSelection;
   elapsedTime: number;
   isResetting: boolean;
+  hasAdvanced?: boolean;
 }
 
 export const getEditableActionIds = (
@@ -217,6 +218,7 @@ export const planPlaybackStep = ({
   selection,
   elapsedTime,
   isResetting,
+  hasAdvanced = true,
 }: PlaybackStepInput): PlaybackStepPlan => {
   if (!isPlaying) {
     return { type: 'idle' };
@@ -227,7 +229,7 @@ export const planPlaybackStep = ({
   }
 
   if (selection.nextActiveActionId === undefined) {
-    if (selection.isInitialPosition) {
+    if (selection.isInitialPosition || !hasAdvanced) {
       return { type: 'stop' };
     }
 
