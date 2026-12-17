@@ -288,6 +288,8 @@ const snapshotsMatch = (
   expected.isPlaying === actual.isPlaying &&
   expected.elapsedTime === actual.elapsedTime &&
   expected.completionCount === actual.completionCount &&
+  expected.playCount === actual.playCount &&
+  expected.stopCount === actual.stopCount &&
   expected.canPlay === actual.canPlay &&
   expected.canStop === actual.canStop;
 
@@ -323,6 +325,16 @@ const describeMismatch = (
       `completionCount expected=${expected.completionCount} actual=${actual.completionCount}`,
     );
   }
+  if (expected.playCount !== actual.playCount) {
+    diffs.push(
+      `playCount expected=${expected.playCount} actual=${actual.playCount}`,
+    );
+  }
+  if (expected.stopCount !== actual.stopCount) {
+    diffs.push(
+      `stopCount expected=${expected.stopCount} actual=${actual.stopCount}`,
+    );
+  }
   if (expected.canPlay !== actual.canPlay) {
     diffs.push(`canPlay expected=${expected.canPlay} actual=${actual.canPlay}`);
   }
@@ -337,6 +349,7 @@ const describeMismatch = (
 
 export interface RunnerOptions {
   readonly bypassAriaDisabledOnPlay?: boolean;
+  readonly bypassAriaDisabledOnStop?: boolean;
 }
 
 export const runHistoryAgainstAdapter = (
@@ -397,9 +410,13 @@ export const runHistoryAgainstAdapter = (
       lifted.stagedActionIds[lifted.currentStateIndex] !== undefined
         ? lifted.stagedActionIds[lifted.currentStateIndex]
         : -1;
-    const completionCount = logEventSpy.mock.calls.filter(
-      ([event]) => event && event.type === 'completeStory',
-    ).length;
+    const countEvents = (eventType: string): number =>
+      logEventSpy.mock.calls.filter(
+        ([event]) => event && event.type === eventType,
+      ).length;
+    const completionCount = countEvents('completeStory');
+    const playCount = countEvents('play');
+    const stopCount = countEvents('stop');
     const harnessState = stateCell.get();
     const isMounted = mountedCell.get();
     const playButton = isMounted
@@ -416,6 +433,8 @@ export const runHistoryAgainstAdapter = (
       isPlaying: isMounted ? harnessState.isPlaying : false,
       elapsedTime: harnessState.elapsedTime,
       completionCount,
+      playCount,
+      stopCount,
       canPlay:
         isMounted &&
         playButton !== null &&
@@ -473,7 +492,8 @@ export const runHistoryAgainstAdapter = (
         const stopButton = rendered.queryByLabelText('Stop story');
         if (
           stopButton &&
-          stopButton.getAttribute('aria-disabled') !== 'true'
+          (options.bypassAriaDisabledOnStop ||
+            stopButton.getAttribute('aria-disabled') !== 'true')
         ) {
           fireEvent.click(stopButton);
         }

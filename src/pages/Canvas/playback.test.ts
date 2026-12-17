@@ -218,6 +218,22 @@ describe('playback pure timing and active-action selection', () => {
       ).toEqual({ type: 'complete', lastActiveActionId: 1 });
     });
 
+    it('stops without completing when on a terminal action without a real playback advance', () => {
+      const selection = selectPlaybackCursor(
+        makeTimeline(1, { skippedActionIds: [2, 3] }),
+      );
+
+      expect(
+        planPlaybackStep({
+          isPlaying: true,
+          selection,
+          elapsedTime: STOPPED_ELAPSED_MS,
+          isResetting: false,
+          hasAdvanced: false,
+        }),
+      ).toEqual({ type: 'stop' });
+    });
+
     it('disables playback and stops if the current action itself is skipped', () => {
       const selection = selectPlaybackCursor(
         makeTimeline(2, { skippedActionIds: [2] }),

@@ -13,34 +13,10 @@ import {
   RunnerOptions,
 } from './playbackModelRunner';
 
-export const BASELINE_SEEDS: readonly number[] = [
-  1001,
-  1002,
-  1003,
-  1004,
-  1005,
-  1006,
-  1007,
-  1008,
-  1009,
-  1010,
-  1011,
-  1012,
-  1013,
-  1015,
-  1016,
-  1017,
-  1018,
-  1019,
-  1020,
-  1021,
-  1022,
-  1023,
-  1024,
-  1025,
-];
-
-export const KNOWN_FAILING_SEED = 1014;
+export const BASELINE_SEEDS: readonly number[] = Array.from(
+  { length: 25 },
+  (_, index) => 1001 + index,
+);
 
 const assertHistoryMatchesModel = (
   initialStoryId: string,
@@ -56,9 +32,10 @@ const assertHistoryMatchesModel = (
     options,
   );
   if (!result.passed) {
-    const ce = options.bypassAriaDisabledOnPlay
-      ? null
-      : reproduceAndMinimize(history, STORY_CATALOG);
+    const ce =
+      options.bypassAriaDisabledOnPlay || options.bypassAriaDisabledOnStop
+        ? null
+        : reproduceAndMinimize(history, STORY_CATALOG);
     if (ce) {
       throw new Error(formatCounterexample(ce));
     }
@@ -70,11 +47,6 @@ const assertHistoryMatchesModel = (
   }
   return result;
 };
-
-const describeKnownFindings =
-  process.env.PLAYBACK_VERIFY_INCLUDE_KNOWN_FINDINGS === '1'
-    ? describe
-    : describe.skip;
 
 describe('StoryMonitor model-based playback verification', () => {
   it('verifies hide-first-card -> play -> switch-story -> advance-past-old-deadline before 0ms tick', () => {
@@ -168,7 +140,126 @@ describe('StoryMonitor model-based playback verification', () => {
     expect(minimized).toEqual([{ type: 'play' }, { type: 'pause' }]);
   });
 
-  it('verifies the 24/25 passing generated command histories (seeds 1001..1025 excluding known-failing seed 1014)', () => {
+  it('F1: hiding the only remaining future card mid-play stops without logging completeStory', () => {
+    const first = assertHistoryMatchesModel('s1', [
+      { type: 'seek', actionId: 1 },
+      { type: 'skip', actionId: 2 },
+      { type: 'play' },
+      { type: 'advance', ms: 400 },
+      { type: 'skip', actionId: 3 },
+      { type: 'advance', ms: 3000 },
+      { type: 'fireStaleCallbacks' },
+    ]);
+    expect(first.finalActual.isPlaying).toBe(false);
+    expect(first.finalActual.completionCount).toBe(0);
+
+    const afterAdvance = assertHistoryMatchesModel('s1', [
+      { type: 'seek', actionId: 1 },
+      { type: 'play' },
+      { type: 'advance', ms: 1000 },
+      { type: 'advance', ms: 400 },
+      { type: 'skip', actionId: 3 },
+      { type: 'advance', ms: 3000 },
+      { type: 'fireStaleCallbacks' },
+    ]);
+    expect(afterAdvance.finalActual.selectedActionId).toBe(2);
+    expect(afterAdvance.finalActual.isPlaying).toBe(false);
+    expect(afterAdvance.finalActual.completionCount).toBe(0);
+  });
+
+  it('F2: hiding the selected card while paused clears elapsedTime on displacement', () => {
+    const result = assertHistoryMatchesModel('s1', [
+      { type: 'seek', actionId: 2 },
+      { type: 'play' },
+      { type: 'advance', ms: 400 },
+      { type: 'pause' },
+      { type: 'skip', actionId: 2 },
+      { type: 'play' },
+      { type: 'advance', ms: 999 },
+      { type: 'advance', ms: 1 },
+    ]);
+
+    expect(result.finalActual.selectedActionId).toBe(3);
+    expect(result.finalActual.elapsedTime).toBe(-1);
+    expect(result.finalActual.completionCount).toBe(1);
+  });
+
+  it('F2 (seed 1014): full generated history passes on paused hide-selected-first-card', () => {
+    const history = generateHistory(1014, STORY_CATALOG);
+    const result = assertHistoryMatchesModel(
+      history.initialStoryId,
+      history.commands,
+      history.seed,
+    );
+
+    expect(result.passed).toBe(true);
+    expect(result.stepsExecuted).toBe(history.commands.length);
+  });
+
+  it('F3: hiding a past card after auto-advance keeps the actual cursor', () => {
+    const result = assertHistoryMatchesModel('s1', [
+      { type: 'seek', actionId: 1 },
+      { type: 'play' },
+      { type: 'advance', ms: 1000 },
+      { type: 'skip', actionId: 1 },
+      { type: 'advance', ms: 2000 },
+    ]);
+
+    expect(result.finalActual.selectedActionId).toBe(3);
+    expect(result.finalActual.isPlaying).toBe(false);
+    expect(result.finalActual.completionCount).toBe(1);
+  });
+
+  it('F4: hiding an intermediate future card mid-play preserves elapsed time across reschedule and pause/resume', () => {
+    const direct = assertHistoryMatchesModel('s1', [
+      { type: 'seek', actionId: 1 },
+      { type: 'play' },
+      { type: 'advance', ms: 400 },
+      { type: 'skip', actionId: 2 },
+      { type: 'advance', ms: 600 },
+    ]);
+    expect(direct.finalActual.selectedActionId).toBe(3);
+    expect(direct.finalActual.isPlaying).toBe(false);
+    expect(direct.finalActual.completionCount).toBe(1);
+
+    const withPauseResume = assertHistoryMatchesModel('s1', [
+      { type: 'seek', actionId: 1 },
+      { type: 'play' },
+      { type: 'advance', ms: 400 },
+      { type: 'skip', actionId: 2 },
+      { type: 'advance', ms: 200 },
+      { type: 'pause' },
+      { type: 'advance', ms: 2000 },
+      { type: 'resume' },
+      { type: 'advance', ms: 399 },
+      { type: 'advance', ms: 1 },
+    ]);
+    expect(withPauseResume.finalActual.selectedActionId).toBe(3);
+    expect(withPauseResume.finalActual.isPlaying).toBe(false);
+    expect(withPauseResume.finalActual.completionCount).toBe(1);
+  });
+
+  it('F5: synthetic DOM clicks on disabled Play and Stop are guarded in JS', () => {
+    const play = assertHistoryMatchesModel('s1', [{ type: 'play' }], 0, {
+      bypassAriaDisabledOnPlay: true,
+    });
+
+    expect(play.finalActual.selectedActionId).toBe(3);
+    expect(play.finalActual.isPlaying).toBe(false);
+    expect(play.finalActual.completionCount).toBe(0);
+    expect(play.finalActual.playCount).toBe(0);
+
+    const stop = assertHistoryMatchesModel('s1', [{ type: 'stop' }], 0, {
+      bypassAriaDisabledOnStop: true,
+    });
+
+    expect(stop.finalActual.isPlaying).toBe(false);
+    expect(stop.finalActual.elapsedTime).toBe(-1);
+    expect(stop.finalActual.completionCount).toBe(0);
+    expect(stop.finalActual.stopCount).toBe(0);
+  });
+
+  it('verifies all 25/25 deterministic generated command histories (seeds 1001..1025)', () => {
     const histories = BASELINE_SEEDS.map((seed) =>
       generateHistory(seed, STORY_CATALOG),
     );
@@ -196,8 +287,8 @@ describe('StoryMonitor model-based playback verification', () => {
       );
     }
 
-    expect(coverage.histories).toBe(24);
-    expect(coverage.totalSteps).toBeGreaterThan(350);
+    expect(coverage.histories).toBe(25);
+    expect(coverage.totalSteps).toBeGreaterThan(500);
     expect(coverage.commandCounts.play).toBeGreaterThan(0);
     expect(coverage.commandCounts.pause).toBeGreaterThan(0);
     expect(coverage.commandCounts.resume).toBeGreaterThan(0);
@@ -214,63 +305,4 @@ describe('StoryMonitor model-based playback verification', () => {
     expect(totalStaleCallbacks).toBeGreaterThan(0);
     expect(coverage.visitedAbstractStates.length).toBeGreaterThanOrEqual(6);
   });
-
-  describeKnownFindings(
-    'known findings (opt-in replay via PLAYBACK_VERIFY_INCLUDE_KNOWN_FINDINGS=1)',
-    () => {
-      it('F1: hiding the only remaining future card mid-play logs false completeStory', () => {
-        assertHistoryMatchesModel('s1', [
-          { type: 'seek', actionId: 1 },
-          { type: 'skip', actionId: 2 },
-          { type: 'play' },
-          { type: 'advance', ms: 400 },
-          { type: 'skip', actionId: 3 },
-        ]);
-      });
-
-      it('F2: hiding the selected card while paused leaks elapsedTime onto the new card', () => {
-        assertHistoryMatchesModel('s1', [
-          { type: 'seek', actionId: 2 },
-          { type: 'play' },
-          { type: 'advance', ms: 400 },
-          { type: 'pause' },
-          { type: 'skip', actionId: 2 },
-        ]);
-      });
-
-      it('F2 (seed 1014): generated history fails on paused hide-selected-first-card', () => {
-        const history = generateHistory(KNOWN_FAILING_SEED, STORY_CATALOG);
-        assertHistoryMatchesModel(
-          history.initialStoryId,
-          history.commands,
-          history.seed,
-        );
-      });
-
-      it('F3: hiding past lastJumpedToActionId after auto-advance yanks cursor backwards', () => {
-        assertHistoryMatchesModel('s1', [
-          { type: 'seek', actionId: 1 },
-          { type: 'play' },
-          { type: 'advance', ms: 1000 },
-          { type: 'skip', actionId: 1 },
-        ]);
-      });
-
-      it('F4: hiding intermediate future card mid-play restarts full step timer', () => {
-        assertHistoryMatchesModel('s1', [
-          { type: 'seek', actionId: 1 },
-          { type: 'play' },
-          { type: 'advance', ms: 400 },
-          { type: 'skip', actionId: 2 },
-          { type: 'advance', ms: 600 },
-        ]);
-      });
-
-      it('F5 (harness boundary): synthetic DOM click on aria-disabled Play logs completeStory', () => {
-        assertHistoryMatchesModel('s1', [{ type: 'play' }], 0, {
-          bypassAriaDisabledOnPlay: true,
-        });
-      });
-    },
-  );
 });

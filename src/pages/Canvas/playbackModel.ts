@@ -28,6 +28,7 @@ export interface PendingTimerSpec {
   readonly startedAt: number;
   readonly fireAt: number;
   readonly targetActionId: number;
+  readonly carriedElapsed: number;
 }
 
 export interface PlaybackModelState {
@@ -41,6 +42,8 @@ export interface PlaybackModelState {
   readonly isPlaying: boolean;
   readonly elapsedTime: number;
   readonly completionCount: number;
+  readonly playCount: number;
+  readonly stopCount: number;
   readonly pendingTimer: PendingTimerSpec | null;
   readonly cancelledDeadlines: readonly number[];
 }
@@ -52,6 +55,8 @@ export interface ObservablePlaybackSnapshot {
   readonly isPlaying: boolean;
   readonly elapsedTime: number;
   readonly completionCount: number;
+  readonly playCount: number;
+  readonly stopCount: number;
   readonly canPlay: boolean;
   readonly canStop: boolean;
 }
@@ -137,6 +142,8 @@ export const createInitialModelState = (
   isPlaying: false,
   elapsedTime: MODEL_STOPPED_ELAPSED,
   completionCount: 0,
+  playCount: 0,
+  stopCount: 0,
   pendingTimer: null,
   cancelledDeadlines: [],
 });
@@ -163,6 +170,8 @@ export const toObservableSnapshot = (
     isPlaying: state.isPlaying,
     elapsedTime: state.elapsedTime,
     completionCount: state.completionCount,
+    playCount: state.playCount,
+    stopCount: state.stopCount,
     canPlay:
       state.mounted &&
       !state.isPlaying &&
@@ -202,10 +211,12 @@ const startPlayingFromCurrent = (
   return {
     ...state,
     isPlaying: true,
+    playCount: state.playCount + 1,
     pendingTimer: {
       startedAt: state.now,
       fireAt: state.now + remainingDelay,
       targetActionId: nextActive,
+      carriedElapsed,
     },
   };
 };
@@ -270,6 +281,7 @@ const advancePlaybackLoop = (
         startedAt: fireTime,
         fireAt: fireTime + nextDuration,
         targetActionId: nextActive,
+        carriedElapsed: 0,
       },
     },
     endTime,
@@ -296,7 +308,10 @@ export const stepPlaybackModel = (
       if (!state.mounted || !state.isPlaying) {
         return state;
       }
-      const baseElapsed = state.elapsedTime >= 0 ? state.elapsedTime : 0;
+      const fallbackElapsed = state.elapsedTime >= 0 ? state.elapsedTime : 0;
+      const baseElapsed = state.pendingTimer
+        ? state.pendingTimer.carriedElapsed
+        : fallbackElapsed;
       const runDelta = state.pendingTimer
         ? Math.max(0, state.now - state.pendingTimer.startedAt)
         : 0;
@@ -328,6 +343,7 @@ export const stepPlaybackModel = (
         ...state,
         isPlaying: false,
         elapsedTime: MODEL_STOPPED_ELAPSED,
+        stopCount: state.stopCount + 1,
         pendingTimer: null,
         cancelledDeadlines: recordCancelledDeadline(
           state.cancelledDeadlines,
@@ -441,12 +457,16 @@ export const stepPlaybackModel = (
         };
       }
 
+      const fallbackElapsed = state.elapsedTime >= 0 ? state.elapsedTime : 0;
+      const priorElapsed = state.pendingTimer
+        ? state.pendingTimer.carriedElapsed
+        : fallbackElapsed;
+      const activeDelta = state.pendingTimer
+        ? Math.max(0, state.now - state.pendingTimer.startedAt)
+        : 0;
       const elapsedBeforeReschedule = cursorMoved
         ? 0
-        : (state.elapsedTime >= 0 ? state.elapsedTime : 0) +
-          (state.pendingTimer
-            ? Math.max(0, state.now - state.pendingTimer.startedAt)
-            : 0);
+        : priorElapsed + activeDelta;
       const remainingDelay = Math.max(
         0,
         nextDuration - elapsedBeforeReschedule,
@@ -461,6 +481,7 @@ export const stepPlaybackModel = (
           startedAt: state.now,
           fireAt: state.now + remainingDelay,
           targetActionId: nextActive,
+          carriedElapsed: Math.min(nextDuration, elapsedBeforeReschedule),
         },
         cancelledDeadlines: recordCancelledDeadline(
           state.cancelledDeadlines,
