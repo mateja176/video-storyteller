@@ -169,11 +169,20 @@ test('current access after unpublish and the effect of object-wide token revocat
   await assert.rejects(read(anonymous.doc(shared.id)), {
     code: 'permission-denied',
   });
+  const lastPrivateStory = await read(shared);
+  assert.equal(lastPrivateStory.data().isPublic, false);
+  assert.deepEqual(mediaUrls(lastPrivateStory), copied);
   for (const [index, asset] of assets.entries()) {
     await assertBytes(
       copied[index],
       asset.body,
       'current behavior after both stories are private',
+    );
+    await assertBytes(
+      asset.raw,
+      asset.body,
+      'owner reads media after the last unpublish',
+      ownerHeaders(uid),
     );
   }
   t.diagnostic(

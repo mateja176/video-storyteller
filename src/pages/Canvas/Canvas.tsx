@@ -1207,7 +1207,7 @@ const Canvas: React.FC<CanvasProps> = ({
                             fetchStoriesStatus === 'in progress'
                           }
                         >
-                          <Tooltip title="If your story is public you can share it with others">
+                          <Tooltip title="Anyone with the story link can view it while it is public. Copied image and audio links may still work after you unpublish the story.">
                             <FormControlLabel
                               label="Public"
                               labelPlacement="start"
