@@ -430,9 +430,12 @@ async function storyFlow(
     }, await imageStatus.elementHandle());
 
     await imageInput.setInputFiles([fixtures.validImage]);
-    await waitForDecodedImage(page, page.locator('img[alt="scene.png"]'));
+    const uploadPreview = page.locator(
+      'img[alt="scene.png"][src^="data:image/"]',
+    );
+    await waitForDecodedImage(page, uploadPreview);
     await button('Upload').click();
-    await page.locator('img[alt="scene.png"]').waitFor({ state: 'detached' });
+    await uploadPreview.waitFor({ state: 'detached' });
 
     await dashboard();
     await storyLink(first).click();
