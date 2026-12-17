@@ -1,0 +1,25 @@
+{
+  "name": "video-storyteller-infra",
+  "version": "0.1.0",
+  "private": true,
+  "description": "AWS CDK v2 infrastructure stack for video-storyteller",
+  "engines": {
+    "node": ">=24.0.0"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "build": "tsc",
+    "test": "npm run build && node --test dist/test/*.test.js",
+    "synth": "npm run build && cdk synth --no-lookups"
+  },
+  "dependencies": {
+    "aws-cdk-lib": "^2.278.0",
+    "constructs": "^10.8.1",
+    "esbuild": "^0.28.2"
+  },
+  "devDependencies": {
+    "@types/node": "^24.19.5",
+    "aws-cdk": "^2.1150.0",
+    "typescript": "~5.9.3"
+  }
+}
