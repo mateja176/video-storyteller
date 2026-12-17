@@ -87,8 +87,7 @@ import {
   WhatsappIcon as Whatsapp,
   WhatsappShareButton,
 } from 'react-share';
-import { putString } from 'rxfire/storage';
-import { analytics, firebase } from 'services';
+import { analytics } from 'services';
 import {
   createAddStory,
   createFetchStory,
@@ -122,12 +121,14 @@ import {
   draggables,
   DropAction,
   getCurrentColor,
+  mediaUploadLimits,
   useActions as useStoreActions,
 } from 'utils';
 import { v4 } from 'uuid';
 import Audio from './Audio';
 import { AudioElement } from './AudioBlock';
 import { useStoryAudio } from './audioSync';
+import { useAudioUpload } from './useAudioUpload';
 import {
   CanvasContext,
   initialElapsedTime,
@@ -544,8 +545,8 @@ const Canvas: React.FC<CanvasProps> = ({
 
   const isAuthor = useStoreSelector(selectIsAuthor);
 
-  const [uploadPercentage, setUploadPercentage] = React.useState(-1);
-  const uploading = uploadPercentage !== -1;
+  const { selectAudio, uploadError, uploadPercentage } = useAudioUpload(uid);
+  const uploading = uploadPercentage !== null;
 
   const [deleteModeOn, setDeleteModeOn] = React.useState(false);
 
@@ -860,7 +861,7 @@ const Canvas: React.FC<CanvasProps> = ({
           <Box
             display="flex"
             style={{
-              height: audioUploadOpen ? dropZoneHeight : controlsHeight,
+              height: audioUploadOpen ? 'auto' : controlsHeight,
               transition: 'height 250ms ease-out',
             }}
           >
@@ -869,52 +870,46 @@ const Canvas: React.FC<CanvasProps> = ({
                 case audioUploadOpen:
                   return (
                     <Dropzone
-                      onDrop={([audioFile]) => {
-                        const { name } = audioFile;
-                        const id = v4();
-                        const reader = new FileReader();
-                        reader.readAsDataURL(audioFile);
-                        // eslint-disable-next-line
-                        reader.onload = () => {
-                          putString(
-                            firebase.storage().ref(urlJoin('audio', uid, id)),
-                            String(reader.result),
-                            'data_url',
-                            { customMetadata: { name, id } },
-                          ).subscribe(({ bytesTransferred, totalBytes }) => {
-                            const percentage = Number(
-                              ((bytesTransferred / totalBytes) * 100).toFixed(
-                                0,
-                              ),
-                            );
-
-                            setUploadPercentage(percentage);
-
-                            if (percentage === 100) {
-                              setUploadPercentage(-1);
-                            }
-                          });
-                        };
-                      }}
+                      onDrop={selectAudio}
                       accept={['audio/*']}
                       disabled={uploading}
+                      noClick
+                      noKeyboard
                     >
-                      {({ getRootProps, getInputProps }) => {
-                        const rootProps = getRootProps();
+                      {({ getRootProps, getInputProps, open }) => {
+                        const rootProps = getRootProps({
+                          role: 'group',
+                          'aria-label': 'Audio upload',
+                        });
                         return (
                           <Box
                             display="flex"
                             {...(rootProps as any)}
                             width="100%"
-                            height={dropZoneHeight}
+                            minHeight={dropZoneHeight}
+                            flexDirection="column"
                             justifyContent="center"
                             alignItems="center"
+                            px={2}
                           >
-                            <input {...getInputProps()} />
+                            <input
+                              {...getInputProps({
+                                'aria-label': 'Choose audio',
+                                'aria-describedby': 'audio-upload-limit',
+                              })}
+                            />
                             <Box display="flex" alignItems="center">
                               <Box mr={10}>
-                                {uploading ? (
-                                  `${uploadPercentage} %`
+                                {uploadPercentage !== null ? (
+                                  <span
+                                    role="progressbar"
+                                    aria-label="Audio upload progress"
+                                    aria-valuemin={0}
+                                    aria-valuemax={100}
+                                    aria-valuenow={uploadPercentage}
+                                  >
+                                    {uploadPercentage}%
+                                  </span>
                                 ) : (
                                   <Icon>
                                     <ArrowDownward />
@@ -929,10 +924,27 @@ const Canvas: React.FC<CanvasProps> = ({
                               >
                                 Drop audio track here or
                               </Typography>
-                              <Button disabled={uploading}>
+                              <Button
+                                disabled={uploading}
+                                onClick={open}
+                                aria-label="Choose audio file"
+                                aria-describedby="audio-upload-limit"
+                              >
                                 click to select
                               </Button>
                             </Box>
+                            <Typography variant="body2" id="audio-upload-limit">
+                              Audio files up to {mediaUploadLimits.audio} MiB.
+                            </Typography>
+                            <Typography
+                              variant="body2"
+                              color="error"
+                              role="status"
+                              aria-live="polite"
+                              style={{ overflowWrap: 'anywhere' }}
+                            >
+                              {uploadError}
+                            </Typography>
                           </Box>
                         );
                       }}

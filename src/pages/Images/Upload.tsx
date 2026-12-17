@@ -32,6 +32,7 @@ import {
   selectImagesWithIds,
   State,
 } from 'store';
+import { mediaUploadLimits, readFileAsDataUrl, validateMediaFile } from 'utils';
 
 export interface ImageProps
   extends React.DetailedHTMLProps<
@@ -94,6 +95,41 @@ const Upload: FC<UploadProps> = ({
   const flickerClasses = useFlicker({ disabled });
 
   const uploadInputRef = React.useRef<HTMLInputElement>(null);
+  const [selectionErrors, setSelectionErrors] = useState<string[]>([]);
+
+  const selectImages = ({
+    currentTarget,
+  }: React.ChangeEvent<HTMLInputElement>) => {
+    const files = Array.from(currentTarget.files || []);
+    // Clearing the native input lets the user select the same file again.
+    // eslint-disable-next-line
+    currentTarget.value = '';
+    if (!files.length) return;
+
+    const selections = files.map(file => ({
+      file,
+      error: validateMediaFile(file, 'image'),
+    }));
+    setSelectionErrors(selections.flatMap(({ error }) => (error ? [error] : [])));
+
+    selections.forEach(({ file, error }) => {
+      if (error) return;
+      readFileAsDataUrl(file).then(
+        dataUrl =>
+          addImage({
+            name: file.name,
+            dataUrl,
+            uploadStatus: 'not started',
+            verificationStatus: 'completed',
+          }),
+        () =>
+          setSelectionErrors(errors => [
+            ...errors,
+            `Could not read ${file.name}. Choose the image again to retry.`,
+          ]),
+      );
+    });
+  };
 
   const addImages = () => {
     if (uploadInputRef.current) {
@@ -130,10 +166,34 @@ const Upload: FC<UploadProps> = ({
         </Button>
         {!!images.length && (
           <Box ml={2}>
-            <Button onClick={addImages}>Add more</Button>
+            <Button onClick={addImages} aria-describedby="image-upload-limit">
+              Add more
+            </Button>
           </Box>
         )}
       </Box>
+      <Typography id="image-upload-limit" variant="body2">
+        Images up to {mediaUploadLimits.image} MiB each.
+      </Typography>
+      <Typography
+        variant="body2"
+        color="error"
+        role="status"
+        aria-live="polite"
+        style={{ overflowWrap: 'anywhere' }}
+      >
+        {selectionErrors.join(' ')}
+      </Typography>
+      <input
+        ref={uploadInputRef}
+        type="file"
+        multiple
+        accept="image/*"
+        aria-label={dict.chooseImages}
+        aria-describedby="image-upload-limit"
+        onChange={selectImages}
+        hidden
+      />
       <br />
       <Divider />
       {/* TODO replace with cards */}
@@ -206,32 +266,11 @@ const Upload: FC<UploadProps> = ({
           )
         ) : (
           <Box>
-            <input
-              ref={uploadInputRef}
-              type="file"
-              multiple
-              accept="image/*"
-              onChange={({ target: { files } }) => {
-                if (files && files.length) {
-                  Array.from(files).forEach(file => {
-                    const { name } = file;
-                    const reader = new FileReader();
-                    reader.readAsDataURL(file);
-                    // eslint-disable-next-line
-                    reader.onload = () => {
-                      addImage({
-                        name,
-                        dataUrl: String(reader.result),
-                        uploadStatus: 'not started',
-                        verificationStatus: 'completed',
-                      });
-                    };
-                  });
-                }
-              }}
-              hidden
-            />
-            <Button onClick={addImages} variant="contained">
+            <Button
+              onClick={addImages}
+              variant="contained"
+              aria-describedby="image-upload-limit"
+            >
               <AddToPhotos style={{ marginRight: theme.spacing(2) }} />
               {dict.chooseImages}
             </Button>
