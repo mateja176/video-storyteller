@@ -10,16 +10,19 @@ This runbook deploys the `video-storyteller` serverless AWS stack (`infra/`) and
 - IconFinder API v3 OAuth client credentials (for `/api/iconfinder/search`).
 - The backend package (`backend/`) present so CDK bundles `backend/src/lambda.ts` with `esbuild`.
 
-Install CDK workspace dependencies:
+Run the commands from the repository root. Install the frontend and Lambda dependencies, then compile the CDK application.
 
 ```bash
+npm ci --ignore-scripts
+npm --prefix backend ci
 npm --prefix infra ci
+npm --prefix infra run build
 ```
 
-Bootstrap CDK once per AWS account and region:
+Set `ACCOUNT_ID` and `REGION` for the target environment. Bootstrap CDK once per AWS account and region:
 
 ```bash
-npx --prefix infra cdk bootstrap aws://<ACCOUNT_ID>/<REGION>
+(cd infra && npx cdk bootstrap "aws://${ACCOUNT_ID}/${REGION}")
 ```
 
 ## 2. Create Secrets in AWS Secrets Manager
@@ -53,11 +56,11 @@ If you deploy without passing secret ARNs, CDK creates placeholder Secrets Manag
 Deploy `prod` (or `dev`) and write stack outputs to a local file:
 
 ```bash
-npx --prefix infra cdk deploy VideoStoryteller-prod \
+(cd infra && npx cdk deploy VideoStoryteller-prod \
   -c stage=prod \
   -c googleOAuthSecretArn="$GOOGLE_SECRET_ARN" \
   -c iconfinderSecretArn="$ICONFINDER_SECRET_ARN" \
-  --outputs-file /tmp/vs-outputs.json
+  --outputs-file /tmp/vs-outputs.json)
 ```
 
 Optional CDK context flags:
@@ -194,5 +197,6 @@ Run all static checks, security/IAM template assertions, and offline CloudFormat
 npm --prefix infra run typecheck
 npm --prefix infra run build
 npm --prefix infra test
-CDK_SYNTH_STUB_LAMBDA=1 npm --prefix infra run synth
+npm --prefix infra run synth -- -c stage=dev
+npm --prefix infra run synth -- -c stage=prod
 ```
