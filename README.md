@@ -31,9 +31,11 @@ The Firebase CLI downloads the emulator on the first run and stops it after
 the test. The test saves a draft and verifies that a second user can read
 the published story.
 
-The start and build scripts enable the legacy OpenSSL provider for webpack 4.
-Remove the flag when upgrading the build tooling. A successful build checks
-compilation only. The browser needs the configuration below.
+The development server and production build use Node's default OpenSSL
+configuration. The npm overrides select webpack 4.47.0 and babel-loader
+8.2.3 for Create React App (CRA), which pins webpack 4.42.0 and babel-loader
+8.1.0. The existing `SKIP_PREFLIGHT_CHECK=true` setting in `.env` skips CRA's
+dependency version check. TypeScript and ESLint checks still run.
 
 ## Run the editor
 

@@ -5,8 +5,8 @@
   "scripts": {
     "analyze": "source-map-explorer 'build/static/js/*.js'",
     "prestart": "ts-node -P tsconfig.scripts.json scripts/createPlaceholderImages.ts",
-    "start": "react-scripts --openssl-legacy-provider start",
-    "build": "react-scripts --openssl-legacy-provider build",
+    "start": "react-scripts start",
+    "build": "react-scripts build",
     "prerender": "react-snapshot",
     "test": "react-scripts test",
     "test:browser": "node scripts/browser/run.cjs",
@@ -202,5 +202,11 @@
     },
     "componentsDefaultDirectory": "src/components/{name}",
     "packageManager": "npm"
+  },
+  "overrides": {
+    "react-scripts": {
+      "webpack": "4.47.0",
+      "babel-loader": "8.2.3"
+    }
   }
 }
