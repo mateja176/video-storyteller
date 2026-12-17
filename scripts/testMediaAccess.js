@@ -24,6 +24,7 @@ function ownerHeaders(uid) {
     aud: PROJECT_ID,
     sub: uid,
     user_id: uid,
+    auth_time: now,
     iat: now,
     exp: now + 3600,
   });
@@ -37,15 +38,38 @@ function storageRequest(url, options) {
 async function upload(origin, uid, kind, contentType) {
   const id = randomUUID();
   const body = `synthetic ${kind} ${id}`;
+  const objectPath = `${kind}/${uid}/${id}`;
   const collection = `${origin}/v0/b/${PROJECT_ID}.appspot.com/o`;
-  const path = encodeURIComponent(`${kind}/${uid}/${id}`);
+  const path = encodeURIComponent(objectPath);
+  const boundary = `media-access-${randomUUID()}`;
+  const preamble = [
+    `--${boundary}`,
+    'Content-Type: application/json; charset=UTF-8',
+    '',
+    JSON.stringify({ name: objectPath, contentType, metadata: {} }),
+    `--${boundary}`,
+    `Content-Type: ${contentType}`,
+    '',
+  ].join('\r\n');
   const response = await storageRequest(`${collection}?name=${path}`, {
     method: 'POST',
-    headers: { ...ownerHeaders(uid), 'Content-Type': contentType },
-    body,
+    headers: {
+      ...ownerHeaders(uid),
+      'X-Goog-Upload-Protocol': 'multipart',
+      'Content-Type': `multipart/related; boundary=${boundary}`,
+    },
+    body: Buffer.concat([
+      Buffer.from(`${preamble}\r\n`),
+      Buffer.from(body),
+      Buffer.from(`\r\n--${boundary}--\r\n`),
+    ]),
   });
   assert.equal(response.status, 200, `owner uploads ${kind}`);
-  const { downloadTokens } = await response.json();
+  const {
+    downloadTokens,
+    contentType: storedContentType,
+  } = await response.json();
+  assert.equal(storedContentType, contentType, `stored ${kind} MIME type`);
   assert.match(downloadTokens, /^[a-f\d-]+$/i);
   const object = `${collection}/${path}`;
   const raw = `${object}?alt=media`;
