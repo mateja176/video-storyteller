@@ -5,12 +5,17 @@ on:
     branches:
       - develop
 
+permissions:
+  contents: read
+
 jobs:
   ci:
     runs-on: ubuntu-latest
 
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - name: Setup node
         uses: actions/setup-node@v4
         with:
@@ -20,8 +25,11 @@ jobs:
       - name: Test story persistence
         run: npm run test:firestore
       - name: ci
-        run: npm run ci
+        run: |
+          node scripts/verify-staging-endpoint.cjs
+          npm run ci
         env:
+          REACT_APP_ICONFINDER_SEARCH_URL: ${{ vars.REACT_APP_ICONFINDER_SEARCH_URL }}
           REACT_APP_DISQUS_SHORTNAME: ${{ secrets.REACT_APP_DISQUS_SHORTNAME }}
           REACT_APP_PAYPAL_CLIENT_ID: ${{ secrets.REACT_APP_PAYPAL_CLIENT_ID }}
           REACT_APP_STRIPE_PUB: ${{ secrets.REACT_APP_STRIPE_PUB }}

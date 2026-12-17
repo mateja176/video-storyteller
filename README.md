@@ -36,7 +36,9 @@ Storage emulator. It requires the owner and anonymous access checks to pass.
 The [verification workflow](.github/workflows/verify.yml) runs on pull
 requests and pushes to `stabilize/**`. It uses placeholder settings for the
 build and has no deployment step. The separate staging workflow deploys
-Hosting on pushes to `develop`.
+Hosting on pushes to `develop` after it verifies the staging image search
+endpoint. Production builds disable source maps and fail if the output contains
+a source map file or a source map reference.
 
 Jest loads the placeholder configuration in `.env.test`. The Firestore test
 starts the emulator on localhost port 8080 with the repository's rules and
@@ -72,6 +74,17 @@ in [`src/models/iconFinder.ts`](src/models/iconFinder.ts).
 
 For a deployable build, supply the same variables through the build
 environment or `.env.production.local` before running `npm run build`.
+
+## Configure staging releases
+
+Set the Actions repository variable `REACT_APP_ICONFINDER_SEARCH_URL` to the
+deployed `iconfinderSearch` HTTPS trigger for `video-storyteller-dev`. Copy the
+regional `cloudfunctions.net` trigger URL from the staging function. The
+workflow checks that the URL belongs to the staging project and accepts staging
+CORS preflight. It also checks that the endpoint returns HTTP 401 for an
+anonymous search. The build and Hosting deployment stop if these checks fail.
+The browser uses this public URL. Keep IconFinder credentials in the function's
+secret configuration.
 
 ## Contributing
 

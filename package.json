@@ -3,10 +3,9 @@
   "version": "0.1.0",
   "private": true,
   "scripts": {
-    "analyze": "source-map-explorer 'build/static/js/*.js'",
     "prestart": "ts-node -P tsconfig.scripts.json scripts/createPlaceholderImages.ts",
     "start": "react-scripts start",
-    "build": "react-scripts build",
+    "build": "cross-env GENERATE_SOURCEMAP=false react-scripts build && node scripts/check-production-artifacts.cjs",
     "prerender": "react-snapshot",
     "test": "react-scripts test",
     "test:browser": "node scripts/browser/run.cjs",

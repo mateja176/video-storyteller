@@ -34,6 +34,7 @@ jobs:
       - run: npm run typecheck
       - run: npm run lint
       - run: npm test -- --runInBand
+      - run: node --test scripts/verify-staging-endpoint.test.cjs
       - run: npm run test:firestore
       - name: Install the Storage emulator CLI
         run: npm --prefix tools/storage-emulator ci --ignore-scripts --no-audit --no-fund
