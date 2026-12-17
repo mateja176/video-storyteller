@@ -11,6 +11,7 @@
     "test": "react-scripts test",
     "test:browser": "node scripts/browser/run.cjs",
     "test:firestore": "firebase emulators:exec --only firestore --project demo-video-storyteller \"node --test scripts/testFirestore.js\"",
+    "test:storage": "tools/storage-emulator/node_modules/.bin/firebase emulators:exec --only storage --project demo-video-storyteller \"node --test scripts/testStorage.js\"",
     "typecheck": "tsc --noEmit",
     "eject": "react-scripts eject",
     "lint": "eslint src/**/*.{ts,tsx}",

@@ -1,0 +1,7 @@
+{
+  "name": "storage-emulator-tools",
+  "private": true,
+  "dependencies": {
+    "firebase-tools": "13.35.1"
+  }
+}

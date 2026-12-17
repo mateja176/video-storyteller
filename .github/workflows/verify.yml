@@ -35,6 +35,9 @@ jobs:
       - run: npm run lint
       - run: npm test -- --runInBand
       - run: npm run test:firestore
+      - name: Install the Storage emulator CLI
+        run: npm --prefix tools/storage-emulator ci --ignore-scripts --no-audit --no-fund
+      - run: npm run test:storage
       - name: Verify the editor in Chrome
         run: |
           npm install --prefix "$RUNNER_TEMP/browser-tools" --ignore-scripts --no-audit --no-fund @playwright/cli@0.1.13

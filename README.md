@@ -6,7 +6,8 @@ published stories by URL.
 
 ## Run the checks locally
 
-Use the Node version in `.nvmrc` and Java 17 for the Firestore emulator.
+Use the Node version in `.nvmrc` and Java 17 for the Firestore and Storage
+emulators.
 Install [Playwright CLI and Chromium](scripts/browser/README.md) for the editor test.
 The following commands run without a Firebase account.
 
@@ -14,10 +15,12 @@ The following commands run without a Firebase account.
 nvm install
 nvm use
 npm ci --ignore-scripts
+npm --prefix tools/storage-emulator ci --ignore-scripts
 npm run typecheck
 CI=true npm test -- --runInBand
 npm run lint
 npm run test:firestore
+npm run test:storage
 npm run test:browser
 CI=true npm run build
 ```
@@ -26,6 +29,9 @@ The install skips package lifecycle scripts, including the Cypress binary
 download and Git hook installation. The editor test uses Playwright. It
 creates and edits a story, reloads the saved draft, plays the timeline,
 and checks publication and clipboard links after switching stories.
+The Storage test uses a separately pinned Firebase CLI in
+`tools/storage-emulator`, because the repository's legacy CLI lacks the
+Storage emulator. It requires the owner and anonymous access checks to pass.
 
 The [verification workflow](.github/workflows/verify.yml) runs on pull
 requests and pushes to `stabilize/**`. It uses placeholder settings for the
@@ -34,10 +40,10 @@ Hosting on pushes to `develop`.
 
 Jest loads the placeholder configuration in `.env.test`. The Firestore test
 starts the emulator on localhost port 8080 with the repository's rules and
-the demo project `demo-video-storyteller`. Leave ports 8080 and 4400 free.
-The Firebase CLI downloads the emulator on the first run and stops it after
-the test. The test saves a draft and verifies that a second user can read
-the published story.
+the demo project `demo-video-storyteller`. Leave ports 8080, 9199 and 4400
+free. The Firebase CLI downloads the emulator on the first run and stops it
+after the test. The test saves a draft and verifies that a second user can
+read the published story.
 
 The development server and production build use Node's default OpenSSL
 configuration. The npm overrides select webpack 4.47.0 and babel-loader
