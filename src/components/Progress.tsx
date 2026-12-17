@@ -11,6 +11,25 @@ export interface ProgressProps {
   stopped?: boolean;
 }
 
+const isValidDuration = (duration: number): boolean =>
+  Number.isFinite(duration) && duration / 100 > 0;
+
+const clampPercentage = (value: number): number => {
+  if (!Number.isFinite(value)) {
+    return 0;
+  }
+
+  return Math.min(100, Math.max(0, value));
+};
+
+const getElapsedPercentage = (duration: number, elapsed: number): number => {
+  if (!isValidDuration(duration) || !Number.isFinite(elapsed) || elapsed <= 0) {
+    return 0;
+  }
+
+  return clampPercentage((elapsed / duration) * 100);
+};
+
 const Progress: React.FC<ProgressProps> = ({
   duration,
   elapsed = 0,
@@ -18,58 +37,57 @@ const Progress: React.FC<ProgressProps> = ({
   stopped = false,
 }) => {
   const theme = useTheme();
+  const hasValidDuration = isValidDuration(duration);
+  const elapsedPercentage = getElapsedPercentage(duration, elapsed);
 
-  const elapsedPercentage = (elapsed / duration) * 100;
-
-  const [percentage, setPercentage] = React.useState(elapsedPercentage);
+  const [percentage, setPercentage] = React.useState(
+    stopped ? 0 : elapsedPercentage,
+  );
 
   React.useEffect(() => {
     setPercentage(elapsedPercentage);
   }, [elapsedPercentage]);
 
-  const [
-    intervalState,
-    setIntervalState,
-  ] = React.useState<NodeJS.Timeout | null>(null);
-
-  const durationPerOnePercentage = duration / 100;
-
   React.useEffect(() => {
-    const belowLimit = percentage <= 100;
-    if (!intervalState && belowLimit && !paused && !stopped) {
-      const interval = setInterval(() => {
-        setPercentage(currentPercentage => currentPercentage + 1);
-      }, durationPerOnePercentage);
-
-      setIntervalState(interval);
+    if (!hasValidDuration) {
+      setPercentage(0);
     }
-  }, [durationPerOnePercentage, intervalState, percentage, stopped, paused]);
-
-  const clear = React.useCallback(() => {
-    if (intervalState) {
-      clearInterval(intervalState);
-      setIntervalState(null);
-    }
-  }, [intervalState]);
-
-  React.useEffect(() => {
-    if (paused) {
-      clear();
-    }
-  }, [paused, clear]);
+  }, [hasValidDuration]);
 
   React.useEffect(() => {
     if (stopped) {
-      clear();
       setPercentage(0);
     }
-  }, [stopped, clear]);
+  }, [stopped]);
+
+  const displayedPercentage = hasValidDuration
+    ? clampPercentage(percentage)
+    : 0;
+  const isComplete = displayedPercentage >= 100;
+
+  React.useEffect(() => {
+    if (!hasValidDuration || paused || stopped || isComplete) {
+      return undefined;
+    }
+
+    const durationPerOnePercentage = duration / 100;
+    const interval = setInterval(() => {
+      setPercentage(currentPercentage =>
+        clampPercentage(currentPercentage + 1),
+      );
+    }, durationPerOnePercentage);
+
+    return () => {
+      clearInterval(interval);
+    };
+  }, [duration, hasValidDuration, paused, stopped, isComplete]);
+
+  const displayedSeconds = hasValidDuration
+    ? (displayedPercentage * duration) / 100 / 1000
+    : 0;
 
   return (
-    <Tooltip
-      title={`${((percentage * duration) / 100 / 1000).toFixed(1)}s`}
-      placement="top-start"
-    >
+    <Tooltip title={`${displayedSeconds.toFixed(1)}s`} placement="top-start">
       <Box
         height={progressHeight}
         bgcolor={theme.palette.primary.light}
@@ -79,7 +97,7 @@ const Progress: React.FC<ProgressProps> = ({
       >
         <Box
           height="100%"
-          width={`${percentage}%`}
+          width={`${displayedPercentage}%`}
           bgcolor={theme.palette.primary.dark}
           style={{
             position: 'absolute',
