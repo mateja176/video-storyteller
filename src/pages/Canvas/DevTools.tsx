@@ -59,6 +59,13 @@ import {
   initialHoveredBlockId,
 } from './CanvasContext';
 import {
+  canStopPlayback,
+  computePausedElapsedMs,
+  isPlaybackStopped,
+  planPlaybackStep,
+  selectPlaybackCursor,
+} from './playback';
+import {
   Action,
   CudAction,
   cudActionType,
@@ -98,11 +105,11 @@ export type ActionBlock = {
 };
 export const miniDrawerWidth = 55;
 
+const setRef = <T extends unknown>(ref: React.MutableRefObject<T>, value: T) => {
+  ref.current = value; // eslint-disable-line
+};
+
 const initialHoveredCardId: number = -1;
-
-const initialPlayTimeout = null;
-
-const initialTimeoutStart = 0;
 
 const fullCardWidth = 300;
 const cardWidth = fullCardWidth - 2 * 10;
@@ -148,12 +155,6 @@ const StoryMonitor = ({
 }: MonitorProps) => {
   const { setDeleteAll } = React.useContext(Context);
 
-  React.useEffect(() => {
-    setDeleteAll(() => {
-      dispatch(ActionCreators.reset());
-    });
-  }, []); // eslint-disable-line react-hooks/exhaustive-deps
-
   const {
     isAuthor,
     currentStoryId,
@@ -173,7 +174,39 @@ const StoryMonitor = ({
 
   const [reset, setReset] = React.useState(false);
 
-  const elapsed = elapsedTime > initialElapsedTime ? elapsedTime : 0;
+  const playTimeoutRef = React.useRef<NodeJS.Timeout | null>(null);
+  const timeoutStartRef = React.useRef<number | null>(null);
+  const timerTokenRef = React.useRef(0);
+  const hasCompletedRunRef = React.useRef(false);
+  const activeStoryIdRef = React.useRef(currentStoryId);
+  const elapsedTimeRef = React.useRef(elapsedTime);
+  setRef(elapsedTimeRef, elapsedTime);
+
+  const clearPendingTimer = React.useCallback(() => {
+    setRef(timerTokenRef, timerTokenRef.current + 1);
+    if (playTimeoutRef.current !== null) {
+      clearTimeout(playTimeoutRef.current);
+      setRef(playTimeoutRef, null);
+    }
+    setRef(timeoutStartRef, null);
+  }, []);
+
+  const cancelPlayback = React.useCallback(() => {
+    clearPendingTimer();
+    setRef(hasCompletedRunRef, false);
+    setIsPlaying(false);
+    setElapsedTime(initialElapsedTime);
+  }, [clearPendingTimer, setIsPlaying, setElapsedTime]);
+
+  const cancelPlaybackRef = React.useRef(cancelPlayback);
+  setRef(cancelPlaybackRef, cancelPlayback);
+
+  React.useEffect(() => {
+    setDeleteAll(() => {
+      cancelPlaybackRef.current();
+      dispatch(ActionCreators.reset());
+    });
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   const stagedActions = stagedActionIds.map((id) => ({
     ...actionsById[id],
@@ -182,27 +215,25 @@ const StoryMonitor = ({
 
   const editableActions = stagedActions.slice(1);
   const areThereNoEditableActions = !editableActions.length;
-  // const previousActionId = nth(currentStateIndex - 1, stagedActionIds) || 0;
-  // const previousAction = stagedActions.find(
-  //   ({ id }) => id === previousActionId,
-  // );
-  const currentActionId = stagedActionIds[currentStateIndex];
-  const currentDuration = nth(currentStateIndex - 1, durations);
+  const playbackSelection = selectPlaybackCursor({
+    stagedActionIds,
+    skippedActionIds,
+    durations,
+    currentStateIndex,
+  });
+  const {
+    currentActionId,
+    currentDurationMs,
+    isInitialPosition,
+    isCurrentActionActive,
+    nextActiveActionId,
+    lastActiveActionId,
+    canPlay,
+  } = playbackSelection;
   const nextActionId = nth(currentStateIndex + 1, stagedActionIds);
   const nextAction = nextActionId && actionsById[nextActionId];
   const lastEditableAction = last(editableActions);
   const lastEditableActionId = lastEditableAction ? lastEditableAction.id : -1;
-
-  const activeActions = editableActions.filter(
-    (action) => !skippedActionIds.includes(action.id),
-  );
-  const isCurrentActionIdActive = !skippedActionIds.includes(currentActionId);
-  const nextActiveAction = editableActions
-    .slice(currentStateIndex)
-    .find(({ id }) => !skippedActionIds.includes(id));
-  const nextActiveActionId = nextActiveAction && nextActiveAction.id;
-  const lastActiveAction = last(activeActions);
-  const lastActiveActionId = lastActiveAction ? lastActiveAction.id : -1;
 
   const [lastJumpedToActionId, setLastJumpedToActionId] = React.useState(
     lastActiveActionId,
@@ -255,48 +286,93 @@ const StoryMonitor = ({
     editableActions.length,
   );
 
-  const [playTimeout, setPlayTimeout] = React.useState<NodeJS.Timeout | null>(
-    initialPlayTimeout,
-  );
-  const [timeoutStart, setTimeoutStart] = React.useState(0);
+  const canStop = canStopPlayback(isPlaying, elapsedTime);
+  const isStorySwitching = currentStoryId !== activeStoryIdRef.current;
+  const isResettingPlayback =
+    isStorySwitching || (reset && Boolean(currentStory));
 
-  const canPlay = isCurrentActionIdActive && nextActiveAction;
-  const canStop = isPlaying || elapsedTime > 0; // * when playing or paused
+  React.useEffect(() => {
+    if (!isPlaying) {
+      clearPendingTimer();
+      setRef(hasCompletedRunRef, false);
+      return undefined;
+    }
 
-  React.useEffect(
-    () => {
-      if (nextActiveActionId && isPlaying && currentDuration !== undefined) {
-        const timeout = setTimeout(() => {
-          if (elapsed) {
-            setElapsedTime(initialElapsedTime);
-          }
-          dispatch(ActionCreators.jumpToAction(nextActiveActionId));
+    const plan = planPlaybackStep({
+      isPlaying,
+      selection: {
+        isInitialPosition,
+        isCurrentActionActive,
+        nextActiveActionId,
+        lastActiveActionId,
+        currentDurationMs,
+      },
+      elapsedTime: elapsedTimeRef.current,
+      isResetting: isResettingPlayback,
+    });
 
-          scrollByOneCard();
-        }, currentDuration - elapsed);
+    if (plan.type === 'schedule') {
+      setRef(hasCompletedRunRef, false);
+      clearPendingTimer();
+      const token = timerTokenRef.current;
 
-        setTimeoutStart(Date.now());
+      const timeout = setTimeout(() => {
+        if (timerTokenRef.current !== token) {
+          return;
+        }
 
-        setPlayTimeout(timeout);
-      }
+        setRef(playTimeoutRef, null);
+        setRef(timeoutStartRef, null);
 
-      if (!nextActiveActionId && isPlaying) {
+        if (elapsedTimeRef.current !== initialElapsedTime) {
+          setRef(elapsedTimeRef, initialElapsedTime);
+          setElapsedTime(initialElapsedTime);
+        }
+
+        dispatch(ActionCreators.jumpToAction(plan.nextActiveActionId));
+        scrollByOneCard();
+      }, plan.delayMs);
+
+      setRef(timeoutStartRef, Date.now());
+      setRef(playTimeoutRef, timeout);
+
+      return clearPendingTimer;
+    }
+
+    clearPendingTimer();
+
+    if (plan.type === 'complete') {
+      if (!hasCompletedRunRef.current) {
+        setRef(hasCompletedRunRef, true);
         setIsPlaying(false);
-
         setElapsedTime(initialElapsedTime);
-
-        setLastJumpedToActionId(lastActiveActionId); // * there are at least 2 active actions
-
-        setPlayTimeout(initialPlayTimeout);
-
-        setTimeoutStart(initialTimeoutStart);
-
+        setLastJumpedToActionId(plan.lastActiveActionId);
         analytics.logEvent({ type: 'completeStory' });
       }
-    },
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [nextActiveActionId, isPlaying, currentDuration],
-  );
+      return undefined;
+    }
+
+    if (plan.type === 'stop') {
+      setIsPlaying(false);
+      setElapsedTime(initialElapsedTime);
+    }
+
+    return undefined;
+  }, [
+    clearPendingTimer,
+    currentDurationMs,
+    currentStateIndex,
+    currentStoryId,
+    dispatch,
+    isCurrentActionActive,
+    isInitialPosition,
+    isPlaying,
+    isResettingPlayback,
+    lastActiveActionId,
+    nextActiveActionId,
+    setElapsedTime,
+    setIsPlaying,
+  ]);
 
   React.useEffect(() => {
     if (!reset) {
@@ -458,18 +534,22 @@ const StoryMonitor = ({
   const deleteAll = () => {
     setDeletePopoverOpen(false);
 
+    cancelPlayback();
+
     dispatch(ActionCreators.reset());
 
-    setElapsedTime(initialElapsedTime);
-
-    setPlayTimeout(initialPlayTimeout);
-
-    setTimeoutStart(initialTimeoutStart);
+    setLastJumpedToActionId(-1);
 
     setTotalElapsedTime(initialElapsedTime);
   };
 
   React.useEffect(() => {
+    if (currentStoryId !== activeStoryIdRef.current) {
+      cancelPlaybackRef.current();
+    }
+    if (!currentStoryId) {
+      setRef(activeStoryIdRef, '');
+    }
     setReset(true);
   }, [currentStoryId]);
 
@@ -484,6 +564,7 @@ const StoryMonitor = ({
 
       setActionsCount(currentStory.actions.length);
 
+      setRef(activeStoryIdRef, currentStoryId);
       setReset(false);
     }
   }, [reset, currentStory, isAuthor]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -521,13 +602,16 @@ const StoryMonitor = ({
             aria-label="Pause story"
             button
             onClick={() => {
-              setElapsedTime(elapsedTime + Date.now() - timeoutStart);
+              const nextElapsed = computePausedElapsedMs(
+                elapsedTime,
+                timeoutStartRef.current,
+                Date.now(),
+                currentDurationMs,
+              );
 
+              clearPendingTimer();
+              setElapsedTime(nextElapsed);
               setIsPlaying(false);
-
-              if (playTimeout) {
-                clearTimeout(playTimeout);
-              }
 
               analytics.logEvent({ type: 'pause' });
             }}
@@ -551,6 +635,7 @@ const StoryMonitor = ({
               button
               disabled={!canPlay}
               onClick={() => {
+                setRef(hasCompletedRunRef, false);
                 setIsPlaying(true);
 
                 analytics.logEvent({ type: 'play' });
@@ -567,17 +652,7 @@ const StoryMonitor = ({
           button
           disabled={!canStop}
           onClick={() => {
-            setIsPlaying(false);
-
-            setElapsedTime(initialElapsedTime);
-
-            if (playTimeout) {
-              clearTimeout(playTimeout);
-            }
-
-            setPlayTimeout(initialPlayTimeout);
-
-            setTimeoutStart(initialTimeoutStart);
+            cancelPlayback();
 
             analytics.logEvent({ type: 'stop' });
           }}
@@ -758,7 +833,10 @@ const StoryMonitor = ({
             };
 
             const precedingActionIndex = i - 1;
-            const precedingAction = nth(precedingActionIndex, editableActions);
+            const precedingAction =
+              precedingActionIndex >= 0
+                ? editableActions[precedingActionIndex]
+                : undefined;
             const followingActionIndex = i + 1;
             const followingAction = nth(followingActionIndex, editableActions);
 
@@ -1119,7 +1197,7 @@ const StoryMonitor = ({
                         <Progress
                           duration={duration}
                           paused={!isPlaying}
-                          stopped={!isPlaying && elapsedTime < 0}
+                          stopped={isPlaybackStopped(isPlaying, elapsedTime)}
                         />
                       )}
                     </Box>
