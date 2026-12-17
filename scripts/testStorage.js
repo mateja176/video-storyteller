@@ -4,6 +4,13 @@ const { test } = require('node:test');
 
 const PROJECT_ID = 'demo-video-storyteller';
 const BUCKET = `${PROJECT_ID}.appspot.com`;
+const MIB = 1024 * 1024;
+const PNG = Buffer.from(
+  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC',
+  'base64',
+);
+const WAV_HEADER = '524946467400000057415645666d74201000000001000100401f0000401f0000010008006461746150000000';
+const WAV = Buffer.concat([Buffer.from(WAV_HEADER, 'hex'), Buffer.alloc(80, 128)]);
 
 function getEmulatorOrigin() {
   const raw =
@@ -73,40 +80,30 @@ async function uploadObject(
   path,
   body,
   contentType = 'application/octet-stream',
-  metadata = null,
+  metadata = {},
 ) {
-  if (metadata) {
-    const boundary = `vs7-${randomUUID()}`;
-    const payload = [
-      `--${boundary}`,
-      'Content-Type: application/json; charset=UTF-8',
-      '',
-      JSON.stringify({ name: path, contentType, metadata }),
-      `--${boundary}`,
-      `Content-Type: ${contentType}`,
-      '',
-      body,
-      `--${boundary}--`,
-      '',
-    ].join('\r\n');
-    return fetch(collectionUrl(origin, { name: path }), {
-      method: 'POST',
-      headers: {
-        ...authHeader(identity),
-        'X-Goog-Upload-Protocol': 'multipart',
-        'Content-Type': `multipart/related; boundary=${boundary}`,
-      },
-      body: payload,
-    });
-  }
-
+  const boundary = `storage-test-${randomUUID()}`;
+  const preamble = [
+    `--${boundary}`,
+    'Content-Type: application/json; charset=UTF-8',
+    '',
+    JSON.stringify({ name: path, contentType, metadata }),
+    `--${boundary}`,
+    `Content-Type: ${contentType}`,
+    '',
+  ].join('\r\n');
   return fetch(collectionUrl(origin, { name: path }), {
     method: 'POST',
     headers: {
       ...authHeader(identity),
-      'Content-Type': contentType,
+      'X-Goog-Upload-Protocol': 'multipart',
+      'Content-Type': `multipart/related; boundary=${boundary}`,
     },
-    body,
+    body: Buffer.concat([
+      Buffer.from(`${preamble}\r\n`),
+      typeof body === 'string' ? Buffer.from(body) : body,
+      Buffer.from(`\r\n--${boundary}--\r\n`),
+    ]),
   });
 }
 
@@ -117,14 +114,14 @@ async function getMetadata(origin, identity, path) {
   });
 }
 
-async function updateMetadata(origin, identity, path, metadata) {
+async function updateMetadata(origin, identity, path, patch) {
   return fetch(objectUrl(origin, path), {
     method: 'PATCH',
     headers: {
       ...authHeader(identity),
       'Content-Type': 'application/json',
     },
-    body: JSON.stringify({ metadata }),
+    body: JSON.stringify(patch),
   });
 }
 
@@ -173,9 +170,9 @@ test('owner can upload, list, read metadata, download, update and delete own ima
     origin,
     author,
     imagePath,
-    'fake-png-bytes',
+    PNG,
     'image/png',
-    { name: 'scene.png', id: imageId, width: '640', height: '480' },
+    { name: 'scene.png', id: imageId, width: '1', height: '1' },
   );
   assert.equal(imageUpload.status, 200, 'owner image upload should succeed');
   const imageMeta = await imageUpload.json();
@@ -186,9 +183,9 @@ test('owner can upload, list, read metadata, download, update and delete own ima
     origin,
     author,
     audioPath,
-    'fake-audio-bytes',
-    'audio/mpeg',
-    { name: 'track.mp3', id: audioId },
+    WAV,
+    'audio/wav',
+    { name: 'track.wav', id: audioId },
   );
   assert.equal(audioUpload.status, 200, 'owner audio upload should succeed');
   const audioMeta = await audioUpload.json();
@@ -215,13 +212,10 @@ test('owner can upload, list, read metadata, download, update and delete own ima
 
   const downloadRes = await downloadObject(origin, author, imagePath);
   assert.equal(downloadRes.status, 200, 'owner SDK download should succeed');
-  assert.equal(await downloadRes.text(), 'fake-png-bytes');
+  assert.deepEqual(Buffer.from(await downloadRes.arrayBuffer()), PNG);
 
   const patchRes = await updateMetadata(origin, author, imagePath, {
-    name: 'scene-renamed.png',
-    id: imageId,
-    width: '640',
-    height: '480',
+    metadata: { name: 'scene-renamed.png', id: imageId, width: '1', height: '1' },
   });
   assert.equal(patchRes.status, 200, 'owner metadata update should succeed');
 
@@ -229,8 +223,8 @@ test('owner can upload, list, read metadata, download, update and delete own ima
     origin,
     author,
     audioPath,
-    'updated-audio-bytes',
-    'audio/mpeg',
+    WAV,
+    'audio/x-wav',
   );
   assert.equal(overwriteRes.status, 200, 'owner overwrite should succeed');
 
@@ -275,9 +269,9 @@ test('non-owner and anonymous identities cannot read, list, write or delete anot
     ['viewer', viewer],
     ['anonymous', null],
   ]) {
-    for (const [kind, targetPath, prefix] of [
-      ['image', imagePath, `images/${author}/`],
-      ['audio', audioPath, `audio/${author}/`],
+    for (const [kind, targetPath, prefix, body, contentType] of [
+      ['image', imagePath, `images/${author}/`, PNG, 'image/png'],
+      ['audio', audioPath, `audio/${author}/`, WAV, 'audio/wav'],
     ]) {
       assertDenied(
         await getMetadata(origin, identity, targetPath),
@@ -296,17 +290,17 @@ test('non-owner and anonymous identities cannot read, list, write or delete anot
           origin,
           identity,
           `${prefix}forged-${suffix}`,
-          'forged',
-          'text/plain',
+          body,
+          contentType,
         ),
         `${label} upload into author ${kind} path`,
       );
       assertDenied(
-        await uploadObject(origin, identity, targetPath, 'overwritten'),
+        await uploadObject(origin, identity, targetPath, body, contentType),
         `${label} overwrite author ${kind}`,
       );
       assertDenied(
-        await updateMetadata(origin, identity, targetPath, { hacked: 'true' }),
+        await updateMetadata(origin, identity, targetPath, { metadata: { name: 'renamed' } }),
         `${label} updateMetadata on author ${kind}`,
       );
       assertDenied(
@@ -328,6 +322,76 @@ test('non-owner and anonymous identities cannot read, list, write or delete anot
     200,
     'viewer read of own image should succeed',
   );
+});
+
+for (const [folder, body, contentType, otherType, maxBytes] of [
+  ['images', PNG, 'image/png', 'audio/wav', 20 * MIB],
+  ['audio', WAV, 'audio/wav', 'image/png', 50 * MIB],
+]) {
+  test(`owner creates and updates under ${folder} must meet the type and size rules`, async () => {
+    const origin = getEmulatorOrigin();
+    const author = `author-${randomUUID()}`;
+    const prefix = `${folder}/${author}`;
+    const path = `${prefix}/valid`;
+    const atLimit = Buffer.alloc(maxBytes + 1);
+    body.copy(atLimit);
+
+    const upload = await uploadObject(origin, author, path, atLimit.subarray(0, maxBytes), contentType);
+    assert.equal(upload.status, 200, 'owner upload at the size limit should succeed');
+    assert.equal(Number((await upload.json()).size), maxBytes);
+
+    const invalidUploads = [
+      ['other-media-type', body, otherType],
+      ['unrecognized-type', body, 'application/octet-stream'],
+      ['missing-subtype', body, contentType.split('/')[0] + '/'],
+      ['empty', Buffer.alloc(0), contentType],
+      ['oversized', atLimit, contentType],
+    ];
+
+    for (const [label, invalidBody, invalidType] of invalidUploads) {
+      assertDenied(
+        await uploadObject(origin, author, `${prefix}/${label}`, invalidBody, invalidType),
+        `${label} create`,
+      );
+      assertDenied(
+        await uploadObject(origin, author, path, invalidBody, invalidType),
+        `${label} overwrite`,
+      );
+    }
+
+    assertDenied(
+      await updateMetadata(origin, author, path, { contentType: otherType }),
+      'changing the content type to the other media family',
+    );
+    const metadata = await getMetadata(origin, author, path);
+    assert.equal(metadata.status, 200);
+    const object = await metadata.json();
+    assert.equal(object.contentType, contentType);
+    assert.equal(Number(object.size), maxBytes);
+    assert.equal((await deleteObject(origin, author, path)).status, 204);
+  });
+}
+
+test('owners can still list, read and delete media that predates upload validation', async () => {
+  const origin = getEmulatorOrigin();
+  const author = `author-${randomUUID()}`;
+
+  for (const folder of ['images', 'audio']) {
+    const prefix = `${folder}/${author}/`;
+    const path = `${prefix}legacy`;
+    const seeded = await uploadObject(origin, 'admin', path, PNG);
+    assert.equal(seeded.status, 200, 'seed legacy media with a generic content type');
+    assert.equal((await getMetadata(origin, author, path)).status, 200);
+
+    const list = await listObjects(origin, author, prefix);
+    assert.equal(list.status, 200);
+    assert.ok((await list.json()).items.some((item) => item.name === path));
+
+    const download = await downloadObject(origin, author, path);
+    assert.equal(download.status, 200);
+    assert.deepEqual(Buffer.from(await download.arrayBuffer()), PNG);
+    assert.equal((await deleteObject(origin, author, path)).status, 204);
+  }
 });
 
 test('published tokenized download URLs remain readable while invalid or missing tokens are denied', async () => {
@@ -413,8 +477,9 @@ test('unknown, top-level, and nested paths are denied for all identities', async
     ['anonymous', null],
   ]) {
     for (const path of disallowedPaths) {
+      const contentType = path.startsWith('audio/') ? 'audio/wav' : 'image/png';
       assertDenied(
-        await uploadObject(origin, identity, `${path}-new`, 'nope'),
+        await uploadObject(origin, identity, `${path}-new`, PNG, contentType),
         `${label} upload to disallowed path ${path}-new`,
       );
       assertDenied(

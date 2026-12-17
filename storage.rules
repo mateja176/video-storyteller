@@ -7,12 +7,22 @@ service firebase.storage {
         && request.auth.uid == uid;
     }
 
+    function validUpload(contentTypePattern, maxBytes) {
+      return request.resource.size > 0
+        && request.resource.size <= maxBytes
+        && request.resource.contentType.matches(contentTypePattern);
+    }
+
     match /images/{uid}/{fileId} {
-      allow read, write: if isOwner(uid);
+      allow read, delete: if isOwner(uid);
+      allow create, update: if isOwner(uid)
+        && validUpload('image/[a-z0-9][a-z0-9.+_-]*', 20 * 1024 * 1024);
     }
 
     match /audio/{uid}/{fileId} {
-      allow read, write: if isOwner(uid);
+      allow read, delete: if isOwner(uid);
+      allow create, update: if isOwner(uid)
+        && validUpload('audio/[a-z0-9][a-z0-9.+_-]*', 50 * 1024 * 1024);
     }
 
     match /{allPaths=**} {
