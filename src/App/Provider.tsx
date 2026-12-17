@@ -14,6 +14,36 @@ import { Context, IContext, initialContext } from './Context';
 
 const store = configureStore();
 
+type WithHeaders = { headers?: { [key: string]: string | undefined } };
+
+export const sanitizeLogRocketNetworkRequest = <T extends WithHeaders>(
+  request: T,
+): T => {
+  const currentHeaders = request.headers;
+  if (!currentHeaders) {
+    return request;
+  }
+  const headers = Object.keys(currentHeaders).reduce<{
+    [key: string]: string | undefined;
+  }>(
+    (acc, key) => ({
+      ...acc,
+      [key]:
+        key.toLowerCase() === 'authorization' && currentHeaders[key]
+          ? '[redacted]'
+          : currentHeaders[key],
+    }),
+    {},
+  );
+  const changed = Object.keys(headers).some(
+    (key) => headers[key] !== currentHeaders[key],
+  );
+  if (!changed) {
+    return request;
+  }
+  return { ...request, headers };
+};
+
 export interface ProviderProps {}
 
 const Provider: FC<ProviderProps> = ({ children }) => {
@@ -27,7 +57,11 @@ const Provider: FC<ProviderProps> = ({ children }) => {
 
   React.useEffect(() => {
     if (process.env.NODE_ENV === 'production') {
-      LogRocket.init(env.logRocketId);
+      LogRocket.init(env.logRocketId, {
+        network: {
+          requestSanitizer: sanitizeLogRocketNetworkRequest,
+        },
+      });
 
       setupLogRocketReact(LogRocket);
     }
@@ -36,7 +70,7 @@ const Provider: FC<ProviderProps> = ({ children }) => {
   const [deleteAll, _setDeleteAll] = React.useState(
     () => initialContext.deleteAll,
   );
-  const setDeleteAll: IContext['setDeleteAll'] = newDeleteAll => {
+  const setDeleteAll: IContext['setDeleteAll'] = (newDeleteAll) => {
     _setDeleteAll(() => newDeleteAll);
   };
 

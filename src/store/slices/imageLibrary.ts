@@ -1,50 +1,25 @@
 /* eslint-disable camelcase */
 
 import {
-  defaultMinimumBatchSize,
   IconfinderResponse,
   LibraryImages,
   LibraryImagesRequestParams,
-  WithQuery,
-  WithStartIndex,
-} from 'models';
+} from 'models/iconFinder';
+import { defaultMinimumBatchSize, WithStartIndex } from 'models/infiniteLoader';
 import { range } from 'ramda';
 import { IndexRange } from 'react-virtualized';
 import { ActionType, createAction, createAsyncAction } from 'typesafe-actions';
 import { createReducer } from 'utils';
 
 export interface ImageLibraryState {
-  token: string;
   images: LibraryImages;
   total: number;
 }
 
 export const initialImageLibraryState: ImageLibraryState = {
-  token: '',
   images: {},
   total: defaultMinimumBatchSize * 3,
 };
-
-type WithMaybeQuery = Partial<WithQuery>;
-
-export const createFetchImageLibraryToken = createAsyncAction(
-  'imageLibrary/token/fetch/request',
-  'imageLibrary/token/fetch/success',
-  'imageLibrary/token/fetch/failure',
-)<WithMaybeQuery, Pick<ImageLibraryState, 'token'> & WithMaybeQuery, void>();
-export type CreateFetchImageLibraryToken = typeof createFetchImageLibraryToken;
-export type FetchImageLibraryTokenRequest = ReturnType<
-  CreateFetchImageLibraryToken['request']
->;
-export type FetchImageLibraryTokenSuccess = ReturnType<
-  CreateFetchImageLibraryToken['success']
->;
-export type FetchImageLibraryTokenFailure = ReturnType<
-  CreateFetchImageLibraryToken['failure']
->;
-export type FetchImageLibraryTokenAction = ActionType<
-  CreateFetchImageLibraryToken
->;
 
 export const createFetchLibraryImages = createAsyncAction(
   'libraryImages/fetch/request',
@@ -53,7 +28,7 @@ export const createFetchLibraryImages = createAsyncAction(
 )<
   LibraryImagesRequestParams,
   IconfinderResponse & WithStartIndex,
-  { error: Error } & IndexRange
+  IndexRange
 >();
 export type CreateFetchLibraryImages = typeof createFetchLibraryImages;
 export type FetchLibraryImagesRequest = ReturnType<
@@ -72,25 +47,12 @@ export type CreateResetImageLibrary = typeof createResetImageLibrary;
 export type ResetImageLibraryAction = ReturnType<CreateResetImageLibrary>;
 
 export type ImageLibraryAction =
-  | FetchImageLibraryTokenAction
   | FetchLibraryImagesAction
   | ResetImageLibraryAction;
 
 export const imageLibrary = createReducer(initialImageLibraryState)<
   ImageLibraryAction
 >({
-  'imageLibrary/token/fetch/request': (state) => ({
-    ...state,
-    token: 'loading',
-  }),
-  'imageLibrary/token/fetch/success': (state, { payload }) => ({
-    ...state,
-    ...payload,
-  }),
-  'imageLibrary/token/fetch/failure': (state) => ({
-    ...state,
-    token: initialImageLibraryState.token,
-  }),
   'libraryImages/fetch/request': (
     state,
     { payload: { startIndex, stopIndex } },
@@ -121,11 +83,11 @@ export const imageLibrary = createReducer(initialImageLibraryState)<
   }),
   'libraryImages/fetch/failure': (
     state,
-    { payload: { startIndex, stopIndex, error } },
+    { payload: { startIndex, stopIndex } },
   ) => ({
     ...state,
     images: range(startIndex, stopIndex + 1).reduce(
-      (images, i) => ({ ...images, [i]: error }),
+      (images, i) => ({ ...images, [i]: { startIndex, stopIndex } }),
       state.images,
     ),
   }),

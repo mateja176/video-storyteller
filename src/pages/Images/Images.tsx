@@ -18,12 +18,10 @@ import { useSelector } from 'react-redux';
 import { AutoSizer, IndexRange, InfiniteLoader, List } from 'react-virtualized';
 import {
   createFetchFiles,
-  createFetchImageLibraryToken,
   createFetchLibraryImages,
   createResetImageLibrary,
   fetchLibraryImagesThunk,
-  selectAreImagesOrTokenLoading,
-  selectIconFinderToken,
+  selectAreLibraryImagesLoading,
   selectLibraryImages,
   selectLibraryImageTotal,
   selectStorageFilesLoading,
@@ -72,27 +70,20 @@ const Images: React.FC<ImagesProps> = ({
   const infiniteLoaderRef = React.useRef<InfiniteLoader | null>(null);
 
   const {
-    fetchImageLibraryToken,
     fetchLibraryImages,
     requestLibraryImages,
     resetImageLibrary,
   } = useActions({
-    fetchImageLibraryToken: createFetchImageLibraryToken.request,
     fetchLibraryImages: fetchLibraryImagesThunk,
     requestLibraryImages: createFetchLibraryImages.request,
     resetImageLibrary: createResetImageLibrary,
   });
 
-  const token = useSelector(selectIconFinderToken);
   const total = useSelector(selectLibraryImageTotal);
   const libraryImages = useSelector(selectLibraryImages);
-  const loading = useSelector(selectAreImagesOrTokenLoading);
+  const loading = useSelector(selectAreLibraryImagesLoading);
 
   const [query, setQuery] = React.useState('');
-
-  React.useEffect(() => {
-    fetchImageLibraryToken({});
-  }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   const reset = React.useMemo(
     () =>
@@ -188,66 +179,64 @@ const Images: React.FC<ImagesProps> = ({
         }}
       />
       <Box flex={1}>
-        {token && (
-          <InfiniteLoader
-            ref={infiniteLoaderRef}
-            loadMoreRows={loadMoreRows}
-            isRowLoaded={({ index }) => {
-              const row: LibraryImage | undefined = libraryImages[index];
+        <InfiniteLoader
+          ref={infiniteLoaderRef}
+          loadMoreRows={loadMoreRows}
+          isRowLoaded={({ index }) => {
+            const row: LibraryImage | undefined = libraryImages[index];
 
-              return !!row;
-            }}
-            rowCount={total}
-            threshold={10}
-          >
-            {({ onRowsRendered, registerChild }) => (
-              <AutoSizer>
-                {({ height, width }) => (
-                  <List
-                    onRowsRendered={onRowsRendered}
-                    registerChild={registerChild}
-                    height={query ? height : 0}
-                    width={width}
-                    rowRenderer={({ key, index, style }) => {
-                      const libraryImage: LibraryImage | undefined =
-                        libraryImages[index];
+            return !!row;
+          }}
+          rowCount={total}
+          threshold={10}
+        >
+          {({ onRowsRendered, registerChild }) => (
+            <AutoSizer>
+              {({ height, width }) => (
+                <List
+                  onRowsRendered={onRowsRendered}
+                  registerChild={registerChild}
+                  height={query ? height : 0}
+                  width={width}
+                  rowRenderer={({ key, index, style }) => {
+                    const libraryImage: LibraryImage | undefined =
+                      libraryImages[index];
 
-                      return (
-                        <Box key={key} style={style}>
-                          {!libraryImage ? null : libraryImage === 'loading' ? (
-                            <Box
-                              bgcolor="#eee"
-                              height={storageImageWidthMinusScroll}
-                            />
-                          ) : isLibraryImagesRequestParams(libraryImage) ? (
-                            <Box>
-                              Failed to fetch.{' '}
-                              <Button
-                                onClick={() => {
-                                  requestLibraryImages({
-                                    ...libraryImage,
-                                    query,
-                                  });
-                                }}
-                              >
-                                Retry
-                              </Button>
-                            </Box>
-                          ) : (
-                            <ImageRow {...libraryImage} />
-                          )}
-                        </Box>
-                      );
-                    }}
-                    rowHeight={storageImageWidth}
-                    rowCount={total}
-                    noRowsRenderer={Empty}
-                  />
-                )}
-              </AutoSizer>
-            )}
-          </InfiniteLoader>
-        )}
+                    return (
+                      <Box key={key} style={style}>
+                        {!libraryImage ? null : libraryImage === 'loading' ? (
+                          <Box
+                            bgcolor="#eee"
+                            height={storageImageWidthMinusScroll}
+                          />
+                        ) : isLibraryImagesRequestParams(libraryImage) ? (
+                          <Box>
+                            Failed to fetch.{' '}
+                            <Button
+                              onClick={() => {
+                                requestLibraryImages({
+                                  ...libraryImage,
+                                  query,
+                                });
+                              }}
+                            >
+                              Retry
+                            </Button>
+                          </Box>
+                        ) : (
+                          <ImageRow {...libraryImage} />
+                        )}
+                      </Box>
+                    );
+                  }}
+                  rowHeight={storageImageWidth}
+                  rowCount={total}
+                  noRowsRenderer={Empty}
+                />
+              )}
+            </AutoSizer>
+          )}
+        </InfiniteLoader>
       </Box>
     </Box>
   );

@@ -1,0 +1,74 @@
+/* eslint-disable camelcase */
+
+import { auth } from 'firebase/app';
+import 'firebase/auth';
+import { createIconFinderSearchUrl, IconfinderResponse } from 'models';
+import { Epic, ofType } from 'redux-observable';
+import { from, of } from 'rxjs';
+import { ajax } from 'rxjs/ajax';
+import { catchError, map, switchMap } from 'rxjs/operators';
+import { getType } from 'typesafe-actions';
+import { Action, State } from '../reducer';
+import {
+  createFetchLibraryImages,
+  FetchLibraryImagesFailure,
+  FetchLibraryImagesRequest,
+  FetchLibraryImagesSuccess,
+} from '../slices';
+
+const readSearchAuthorization = (): Promise<string | null> => {
+  const { currentUser } = auth();
+  if (!currentUser) {
+    return Promise.resolve(null);
+  }
+  return currentUser.getIdToken().then(
+    (idToken) => (idToken ? `Bearer ${idToken}` : null),
+    () => null,
+  );
+};
+
+const searchFailure = (startIndex: number, stopIndex: number) =>
+  createFetchLibraryImages.failure({ startIndex, stopIndex });
+
+export type FetchImagesEpic = Epic<
+  Action,
+  FetchLibraryImagesSuccess | FetchLibraryImagesFailure,
+  State
+>;
+
+export const fetchImages: FetchImagesEpic = (action$) =>
+  action$.pipe(
+    ofType<Action, FetchLibraryImagesRequest>(
+      getType(createFetchLibraryImages.request),
+    ),
+    switchMap(({ payload: { query, startIndex, stopIndex } }) =>
+      from(readSearchAuthorization()).pipe(
+        switchMap((authorization) => {
+          if (!authorization) {
+            return of(searchFailure(startIndex, stopIndex));
+          }
+          return ajax({
+            url: createIconFinderSearchUrl({
+              query,
+              offset: startIndex,
+              count: stopIndex - startIndex + 1,
+            }),
+            headers: {
+              Authorization: authorization,
+            },
+          }).pipe(
+            map(({ response }) => response as IconfinderResponse),
+            map(({ icons, total_count }) =>
+              createFetchLibraryImages.success({
+                icons,
+                total_count,
+                startIndex,
+              }),
+            ),
+            catchError(() => of(searchFailure(startIndex, stopIndex))),
+          );
+        }),
+        catchError(() => of(searchFailure(startIndex, stopIndex))),
+      ),
+    ),
+  );

@@ -1,39 +1,35 @@
 import cors from 'cors';
-import dotenv from 'dotenv';
 import express from 'express';
-import request from 'request';
 
-dotenv.config();
+const allowedOrigins = [
+  'http://localhost:3000',
+  'http://127.0.0.1:3000',
+  'https://video-storyteller-dev.web.app',
+  'https://video-storyteller-dev.firebaseapp.com',
+  'https://video-storyteller.web.app',
+  'https://video-storyteller.firebaseapp.com',
+];
 
-const app = express();
+export const app = express();
 
 app.use(
   cors({
-    origin: ['http://localhost:3000', 'https://video-storyteller-dev.web.app'],
+    origin: allowedOrigins,
   }),
 );
 
-app.get('/token', (req, res) => {
-  request.post(
-    'https://www.iconfinder.com/api/v3/oauth2/token',
-    {
-      form: {
-        grant_type: 'jwt_bearer',
-        client_id: process.env.ICONFINDER_CLIENT_ID,
-        client_secret: process.env.ICONFINDER_CLIENT_SECRET,
-      },
-    },
-    (error, response, body) => {
-      if (!error && response.statusCode === 200) {
-        res.send(body);
-      } else {
-        console.log(error, response, body);
-      }
-    },
-  );
+app.all('/token', (_req, res) => {
+  res.set('Cache-Control', 'no-store');
+  res.status(410).json({
+    error: 'gone',
+    message:
+      'Public token minting has been removed. Use the authenticated iconfinderSearch endpoint.',
+  });
 });
 
-const port = process.env.PORT || 3001;
-const origin = `http://localhost:${port}`;
-
-app.listen(port, () => console.log(origin));
+if (require.main === module) {
+  const port = process.env.PORT || 3001;
+  app.listen(port, () => {
+    console.log('http://localhost:' + port);
+  });
+}

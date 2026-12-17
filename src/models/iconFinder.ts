@@ -83,30 +83,26 @@ export interface WithQuery {
   query: string;
 }
 
-export const iconFinderTokenUrl =
-  'https://video-storyteller-dev.herokuapp.com/token';
-
 export interface OffsetAndCount {
   offset: number;
   count: number;
 }
 
 export interface IconFinderSearchParams extends WithQuery, OffsetAndCount {}
-export const createIconFinderSearchUrl = ({
-  query,
-  offset,
-  count,
-}: IconFinderSearchParams) =>
-  `
-https://api.iconfinder.com/v3/icons/search
-?premium=false
-&license=commercial
-&size_minimum=256
-&size_maximum=1024
-&query=${query}
-&offset=${offset}
-&count=${count}
-`.replace(/\s+/g, '');
+
+export const createIconFinderSearchUrl = (
+  { query, offset, count }: IconFinderSearchParams,
+  base: string | undefined = process.env.REACT_APP_ICONFINDER_SEARCH_URL,
+) => {
+  if (!base) {
+    throw new Error('iconfinder_search_unconfigured');
+  }
+  const url = new URL(base);
+  url.searchParams.set('query', query);
+  url.searchParams.set('offset', String(offset));
+  url.searchParams.set('count', String(count));
+  return url.toString();
+};
 
 export type LibraryImage = Icon | 'loading' | IndexRange;
 export type LibraryImages = Record<string, LibraryImage>;

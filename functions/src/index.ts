@@ -1,25 +1,78 @@
-import * as functions from 'firebase-functions';
-import * as request from 'request';
+import { getApps, initializeApp } from 'firebase-admin/app';
+import { getAuth } from 'firebase-admin/auth';
+import { defineSecret } from 'firebase-functions/params';
+import { onRequest } from 'firebase-functions/v2/https';
+import {
+  createClosedTokenHandler,
+  createIconfinderSearchHandler,
+  parseAllowedOrigins,
+} from './iconfinderProxy';
 
-// Start writing Firebase Functions
-// https://firebase.google.com/docs/functions/typescript
+const iconfinderClientId = defineSecret('ICONFINDER_CLIENT_ID');
+const iconfinderClientSecret = defineSecret('ICONFINDER_CLIENT_SECRET');
 
-export const iconfinderToken = functions.https.onRequest((req, res) => {
-  request.post(
-    'https://www.iconfinder.com/api/v3/oauth2/token',
-    {
-      form: {
-        grant_type: 'jwt_bearer',
-        client_id: functions.config().iconfinder.client_id,
-        client_secret: functions.config().iconfinder.client_secret,
-      },
-    },
-    (error, response, body) => {
-      if (!error && response.statusCode === 200) {
-        res.send(body);
-      } else {
-        console.log(error, response, body);
-      }
-    },
-  );
+function ensureAdminApp(): void {
+  if (getApps().length === 0) {
+    initializeApp();
+  }
+}
+
+function readSecret(readBound: () => string, envValue: string | undefined): string {
+  try {
+    const bound = readBound();
+    if (bound) {
+      return bound;
+    }
+  } catch {
+    // defineSecret().value() throws when the secret is not mounted.
+  }
+  return envValue || '';
+}
+
+const searchHandler = createIconfinderSearchHandler({
+  verifyIdToken: async (idToken: string) => {
+    ensureAdminApp();
+    const decoded = await getAuth().verifyIdToken(idToken);
+    return { uid: decoded.uid };
+  },
+  getCredentials: () => {
+    const clientId = readSecret(
+      () => iconfinderClientId.value(),
+      process.env.ICONFINDER_CLIENT_ID,
+    );
+    const clientSecret = readSecret(
+      () => iconfinderClientSecret.value(),
+      process.env.ICONFINDER_CLIENT_SECRET,
+    );
+    if (!clientId || !clientSecret) {
+      return null;
+    }
+    return { clientId, clientSecret };
+  },
+  allowedOrigins: parseAllowedOrigins(process.env.ICONFINDER_ALLOWED_ORIGINS),
 });
+
+const closedTokenHandler = createClosedTokenHandler();
+
+export const iconfinderSearch = onRequest(
+  {
+    secrets: [iconfinderClientId, iconfinderClientSecret],
+    timeoutSeconds: 60,
+    maxInstances: 10,
+    invoker: 'public',
+    cors: false,
+  },
+  async (req, res) => {
+    await searchHandler(req, res);
+  },
+);
+
+export const iconfinderToken = onRequest(
+  {
+    timeoutSeconds: 10,
+    maxInstances: 5,
+  },
+  (req, res) => {
+    closedTokenHandler(req, res);
+  },
+);
