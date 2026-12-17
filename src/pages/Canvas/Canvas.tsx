@@ -35,7 +35,11 @@ import {
   Tv,
   TvOff,
 } from '@material-ui/icons';
-import { SpeedDial, SpeedDialAction } from '@material-ui/lab';
+import {
+  SpeedDial,
+  SpeedDialAction,
+  SpeedDialActionProps,
+} from '@material-ui/lab';
 import { Context } from 'App';
 import color from 'color';
 import {
@@ -82,15 +86,10 @@ import { useSelector as useStoreSelector } from 'react-redux';
 import { Prompt, RouteComponentProps } from 'react-router-dom';
 import {
   FacebookIcon as Facebook,
-  FacebookShareButton,
   RedditIcon as Reddit,
-  RedditShareButton,
   TwitterIcon as Twitter,
-  TwitterShareButton,
   ViberIcon as Viber,
-  ViberShareButton,
   WhatsappIcon as Whatsapp,
-  WhatsappShareButton,
 } from 'react-share';
 import { analytics, api, authService } from 'services';
 import {
@@ -151,6 +150,11 @@ import DevTools, { miniDrawerWidth } from './DevTools';
 import OptionWithPopover from './OptionWithPopover';
 import Rnd from './Rnd';
 import {
+  openShareDestination,
+  shareDestinations,
+  SocialShareMethod,
+} from './shareMenu';
+import {
   ClientCoords,
   CreateAction,
   createCreateAction,
@@ -177,6 +181,39 @@ const RedditIcon: any = Reddit;
 const TwitterIcon: any = Twitter;
 const ViberIcon: any = Viber;
 const WhatsappIcon: any = Whatsapp;
+
+const socialShareActions: ReadonlyArray<{
+  method: SocialShareMethod;
+  icon: React.ReactElement;
+}> = [
+  { method: 'facebook', icon: <FacebookIcon size={42} round /> },
+  { method: 'twitter', icon: <TwitterIcon size={42} round /> },
+  { method: 'reddit', icon: <RedditIcon size={42} round /> },
+  { method: 'whatsapp', icon: <WhatsappIcon size={42} round /> },
+  { method: 'viber', icon: <ViberIcon size={42} round /> },
+];
+
+interface CopySpeedDialActionProps extends SpeedDialActionProps {
+  text: string;
+  onCopy: () => void;
+}
+
+const CopySpeedDialAction: React.FC<CopySpeedDialActionProps> = ({
+  text,
+  onCopy,
+  FabProps,
+  ...actionProps
+}) => (
+  <CopyToClipboard text={text} onCopy={onCopy}>
+    <SpeedDialAction
+      {...actionProps}
+      FabProps={{
+        'aria-label': 'Copy link',
+        ...FabProps,
+      }}
+    />
+  </CopyToClipboard>
+);
 
 const confirmNavigationMessage =
   'You may have unsaved changes, are you sure you want to leave?';
@@ -756,6 +793,12 @@ const Canvas: React.FC<CanvasProps> = ({
   const canShare = !!currentStory && currentStory.isPublic;
 
   const [shareOptionsOpen, setShareOptionsOpen] = React.useState(false);
+
+  React.useEffect(() => {
+    if (!canShare) {
+      setShareOptionsOpen(false);
+    }
+  }, [canShare]);
 
   const storyState: StoryWithId | undefined = currentStory && {
     ...currentStory,
@@ -1379,8 +1422,8 @@ const Canvas: React.FC<CanvasProps> = ({
                           icon={<Share />}
                           open={shareOptionsOpen}
                           direction="down"
-                          onMouseEnter={() => setShareOptionsOpen(true)}
-                          onMouseLeave={() => setShareOptionsOpen(false)}
+                          onOpen={() => setShareOptionsOpen(true)}
+                          onClose={() => setShareOptionsOpen(false)}
                           style={{
                             transform: 'scale(0.8)',
                             transformOrigin: 'top',
@@ -1389,7 +1432,17 @@ const Canvas: React.FC<CanvasProps> = ({
                             marginTop: 2,
                           }}
                         >
-                          <SpeedDialAction
+                          <CopySpeedDialAction
+                            text={storyUrl}
+                            onCopy={() => {
+                              if (canShare) {
+                                setSnackbar({
+                                  variant: 'info',
+                                  message: 'Link to story copied',
+                                  duration: 2000,
+                                });
+                              }
+                            }}
                             onClick={() => {
                               analytics.logEvent({
                                 type: 'share',
@@ -1399,103 +1452,29 @@ const Canvas: React.FC<CanvasProps> = ({
                               });
                             }}
                             tooltipTitle="Copy link"
-                            icon={
-                              <CopyToClipboard
-                                text={storyUrl}
-                                onCopy={() => {
-                                  if (canShare) {
-                                    setSnackbar({
-                                      variant: 'info',
-                                      message: 'Link to story copied',
-                                      duration: 2000,
-                                    });
-                                  }
+                            icon={<Link />}
+                          />
+                          {socialShareActions.map(({ method, icon }) => {
+                            const { label } = shareDestinations[method];
+
+                            return (
+                              <SpeedDialAction
+                                key={method}
+                                FabProps={{ 'aria-label': label }}
+                                onClick={() => {
+                                  openShareDestination(method, storyUrl);
+                                  analytics.logEvent({
+                                    type: 'share',
+                                    payload: {
+                                      method,
+                                    },
+                                  });
                                 }}
-                              >
-                                <Link />
-                              </CopyToClipboard>
-                            }
-                          />
-                          <SpeedDialAction
-                            onClick={() => {
-                              analytics.logEvent({
-                                type: 'share',
-                                payload: {
-                                  method: 'facebook',
-                                },
-                              });
-                            }}
-                            tooltipTitle="Share on Facebook"
-                            icon={
-                              <FacebookShareButton url={storyUrl}>
-                                <FacebookIcon size={42} round />
-                              </FacebookShareButton>
-                            }
-                          />
-                          <SpeedDialAction
-                            onClick={() => {
-                              analytics.logEvent({
-                                type: 'share',
-                                payload: {
-                                  method: 'twitter',
-                                },
-                              });
-                            }}
-                            tooltipTitle="Share on Twitter"
-                            icon={
-                              <TwitterShareButton url={storyUrl}>
-                                <TwitterIcon size={42} round />
-                              </TwitterShareButton>
-                            }
-                          />
-                          <SpeedDialAction
-                            onClick={() => {
-                              analytics.logEvent({
-                                type: 'share',
-                                payload: {
-                                  method: 'reddit',
-                                },
-                              });
-                            }}
-                            tooltipTitle="Share on Reddit"
-                            icon={
-                              <RedditShareButton url={storyUrl}>
-                                <RedditIcon size={42} round />
-                              </RedditShareButton>
-                            }
-                          />
-                          <SpeedDialAction
-                            onClick={() => {
-                              analytics.logEvent({
-                                type: 'share',
-                                payload: {
-                                  method: 'whatsapp',
-                                },
-                              });
-                            }}
-                            tooltipTitle="Share on Whatsapp"
-                            icon={
-                              <WhatsappShareButton url={storyUrl}>
-                                <WhatsappIcon size={42} round />
-                              </WhatsappShareButton>
-                            }
-                          />
-                          <SpeedDialAction
-                            onClick={() => {
-                              analytics.logEvent({
-                                type: 'share',
-                                payload: {
-                                  method: 'viber',
-                                },
-                              });
-                            }}
-                            tooltipTitle="Share on Viber"
-                            icon={
-                              <ViberShareButton url={storyUrl}>
-                                <ViberIcon size={42} round />
-                              </ViberShareButton>
-                            }
-                          />
+                                tooltipTitle={label}
+                                icon={icon}
+                              />
+                            );
+                          })}
                         </SpeedDial>
                       )}
                     </Box>
