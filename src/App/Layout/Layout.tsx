@@ -7,7 +7,6 @@ import {
 } from '@material-ui/core';
 import { ChevronLeft, Close } from '@material-ui/icons';
 import { IconButton, Tooltip, Visible } from 'components';
-import { parse } from 'qs';
 import React, { FC, useState } from 'react';
 import { useSelector } from 'react-redux';
 import { RouteComponentProps, withRouter } from 'react-router-dom';
@@ -48,9 +47,10 @@ const Layout: FC<LayoutProps> = ({
   });
 
   React.useEffect(() => {
-    const params = parse(search, { ignoreQueryPrefix: true });
+    const theatricalValues = new URLSearchParams(search).getAll('theatrical');
 
-    const newTheatricalMode = params.theatrical === String(true);
+    const newTheatricalMode =
+      theatricalValues.length === 1 && theatricalValues[0] === 'true';
     if (theatricalMode !== newTheatricalMode) {
       setTheatricalMode(newTheatricalMode);
     }

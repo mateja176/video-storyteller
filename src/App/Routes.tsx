@@ -1,7 +1,11 @@
 import { useMediaQuery, useTheme } from '@material-ui/core';
 import { PageRoute } from 'components';
 import { Switch } from 'containers';
-import * as pages from 'pages';
+import Canvas from 'pages/Canvas';
+import Dashboard from 'pages/Dashboard';
+import Images from 'pages/Images';
+import Profile from 'pages/Profile';
+import Signin from 'pages/Signin';
 import React, { FC } from 'react';
 import { DndProvider } from 'react-dnd-cjs';
 import HTML5Backend from 'react-dnd-html5-backend-cjs';
@@ -19,6 +23,14 @@ const RouteContainer = posed.div({
   exit: { opacity: 0 },
 });
 
+const routedPages = {
+  Signin,
+  Dashboard,
+  Images,
+  Canvas,
+  Profile,
+};
+
 export interface RoutesProps {
   isSignedIn: boolean;
 }
@@ -35,7 +47,7 @@ const Routes: FC<RoutesProps> = ({ isSignedIn }) => {
           <PoseGroup>
             <RouteContainer key={location.pathname}>
               <Switch location={location}>
-                {isSignedIn ? null : <PageRoute component={pages.Signin} />}
+                {isSignedIn ? null : <PageRoute component={Signin} />}
                 <PageRoute
                   key={absoluteRootPaths.signin}
                   path={absoluteRootPaths.signin}
@@ -45,19 +57,21 @@ const Routes: FC<RoutesProps> = ({ isSignedIn }) => {
                   exact
                   key={absoluteRootPaths.dashboard}
                   path={absoluteRootPaths.dashboard}
-                  component={pages.Dashboard}
+                  component={Dashboard}
                 />
                 <Route
                   key={absoluteRootPaths.canvas}
                   path={`${absoluteRootPaths.canvas}/:storyId?`}
-                  component={pages.Canvas}
+                  component={Canvas}
                 />
                 {absoluteRootPathnames.map((path, i) => (
                   <PageRoute
                     key={path}
                     path={path}
                     component={
-                      pages[textRootPathnames[i] as keyof typeof pages]
+                      routedPages[
+                        textRootPathnames[i] as keyof typeof routedPages
+                      ]
                     }
                   />
                 ))}
