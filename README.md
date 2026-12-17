@@ -7,6 +7,7 @@ published stories by URL.
 ## Run the checks locally
 
 Use the Node version in `.nvmrc` and Java 17 for the Firestore emulator.
+Install [Playwright CLI and Chromium](scripts/browser/README.md) for the editor test.
 The following commands run without a Firebase account.
 
 ```sh
@@ -15,14 +16,21 @@ nvm use
 npm ci --ignore-scripts
 npm run typecheck
 CI=true npm test -- --runInBand
-npm run test:firestore
 npm run lint
-npm run build
+npm run test:firestore
+npm run test:browser
+CI=true npm run build
 ```
 
 The install skips package lifecycle scripts, including the Cypress binary
-download and Git hook installation. Run `npx cypress install` separately if
-you need the browser smoke test.
+download and Git hook installation. The editor test uses Playwright. It
+creates and edits a story, reloads the saved draft, plays the timeline,
+and checks publication and clipboard links after switching stories.
+
+The [verification workflow](.github/workflows/verify.yml) runs on pull
+requests and pushes to `stabilize/**`. It uses placeholder settings for the
+build and has no deployment step. The separate staging workflow deploys
+Hosting on pushes to `develop`.
 
 Jest loads the placeholder configuration in `.env.test`. The Firestore test
 starts the emulator on localhost port 8080 with the repository's rules and
@@ -51,8 +59,9 @@ overrides out of Git. All 13 variables are required by
   `REACT_APP_MIXPANEL_TOKEN` for the corresponding integrations.
 
 Run `npm start` and open <http://localhost:3000>. The editor uses the
-configured Firebase project. Only the Firestore integration test connects
-to the local emulator. The image search service has a separate endpoint
+configured Firebase project. The Firestore and browser tests use a local
+emulator. The browser test also supplies a synthetic sign-in session.
+The image search service has a separate endpoint
 in [`src/models/iconFinder.ts`](src/models/iconFinder.ts).
 
 For a deployable build, supply the same variables through the build
