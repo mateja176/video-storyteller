@@ -642,22 +642,20 @@ const Canvas: React.FC<CanvasProps> = ({
     }
   }, [currentStory]);
 
+  const storyUrl = urlJoin(
+    window.location.origin,
+    absoluteRootPaths.canvas,
+    currentStoryId,
+  );
+
   React.useEffect(() => {
     if (!currentStoryId && pathStoryId) {
       setCurrentStoryId({ currentStoryId: pathStoryId });
     }
     if (currentStoryId && currentStoryId !== pathStoryId) {
-      window.history.pushState(
-        {},
-        '',
-        urlJoin(
-          new URL(window.location.href).origin,
-          absoluteRootPaths.canvas,
-          currentStoryId,
-        ),
-      );
+      window.history.pushState({}, '', storyUrl);
     }
-  }, [currentStoryId, pathStoryId]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [currentStoryId, pathStoryId, storyUrl]); // eslint-disable-line react-hooks/exhaustive-deps
 
   React.useEffect(() => {
     const pathStory = stories.find(({ id }) => id === pathStoryId);
@@ -665,11 +663,6 @@ const Canvas: React.FC<CanvasProps> = ({
       fetchStory(pathStoryId);
     }
   }, [fetchStoryStatus, stories, pathStoryId, fetchStory]);
-
-  const [linkInputValue, setLinkInputValue] = React.useState('');
-  React.useEffect(() => {
-    setLinkInputValue(window.location.href);
-  }, []);
 
   const canShare = !!currentStory && currentStory.isPublic;
 
@@ -1118,7 +1111,7 @@ const Canvas: React.FC<CanvasProps> = ({
                               text="Rename"
                               onSubmit={(value) => {
                                 updateStory({
-                                  id: pathStoryId,
+                                  id: currentStoryId,
                                   name: value,
                                 });
                               }}
@@ -1225,12 +1218,10 @@ const Canvas: React.FC<CanvasProps> = ({
                               control={
                                 <Switch
                                   color="primary"
-                                  defaultChecked={
-                                    currentStory && currentStory.isPublic
-                                  }
+                                  checked={canShare}
                                   onChange={({ target: { checked } }) => {
                                     updateStory({
-                                      id: currentStory ? currentStory.id : '',
+                                      id: currentStoryId,
                                       isPublic: checked,
                                     });
 
@@ -1272,7 +1263,7 @@ const Canvas: React.FC<CanvasProps> = ({
                             tooltipTitle="Copy link"
                             icon={
                               <CopyToClipboard
-                                text={linkInputValue}
+                                text={storyUrl}
                                 onCopy={() => {
                                   if (canShare) {
                                     setSnackbar({
@@ -1298,7 +1289,7 @@ const Canvas: React.FC<CanvasProps> = ({
                             }}
                             tooltipTitle="Share on Facebook"
                             icon={
-                              <FacebookShareButton url={linkInputValue}>
+                              <FacebookShareButton url={storyUrl}>
                                 <FacebookIcon size={42} round />
                               </FacebookShareButton>
                             }
@@ -1314,7 +1305,7 @@ const Canvas: React.FC<CanvasProps> = ({
                             }}
                             tooltipTitle="Share on Twitter"
                             icon={
-                              <TwitterShareButton url={linkInputValue}>
+                              <TwitterShareButton url={storyUrl}>
                                 <TwitterIcon size={42} round />
                               </TwitterShareButton>
                             }
@@ -1330,7 +1321,7 @@ const Canvas: React.FC<CanvasProps> = ({
                             }}
                             tooltipTitle="Share on Reddit"
                             icon={
-                              <RedditShareButton url={linkInputValue}>
+                              <RedditShareButton url={storyUrl}>
                                 <RedditIcon size={42} round />
                               </RedditShareButton>
                             }
@@ -1346,7 +1337,7 @@ const Canvas: React.FC<CanvasProps> = ({
                             }}
                             tooltipTitle="Share on Whatsapp"
                             icon={
-                              <WhatsappShareButton url={linkInputValue}>
+                              <WhatsappShareButton url={storyUrl}>
                                 <WhatsappIcon size={42} round />
                               </WhatsappShareButton>
                             }
@@ -1362,7 +1353,7 @@ const Canvas: React.FC<CanvasProps> = ({
                             }}
                             tooltipTitle="Share on Viber"
                             icon={
-                              <ViberShareButton url={linkInputValue}>
+                              <ViberShareButton url={storyUrl}>
                                 <ViberIcon size={42} round />
                               </ViberShareButton>
                             }

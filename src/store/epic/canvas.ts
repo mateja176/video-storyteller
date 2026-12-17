@@ -3,31 +3,24 @@
 import 'firebase/firestore';
 import { storiesCollection } from 'models';
 import { StoryWithId } from 'pages/Canvas/CanvasContext';
-import { identity } from 'ramda';
 import { Epic, ofType } from 'redux-observable';
-import { collectionChanges, collectionData, docData } from 'rxfire/firestore';
-import { empty, from, of } from 'rxjs';
+import { collectionData, docData, fromCollectionRef } from 'rxfire/firestore';
+import { from } from 'rxjs';
 import {
   catchError,
-  exhaustMap,
-  filter,
   first,
   map,
   mergeMap,
+  skipWhile,
   switchMap,
   withLatestFrom,
 } from 'rxjs/operators';
-import { createFetchAuthState, CreateFetchAuthState } from 'store/slices';
+import { createSetUser, SetUserAction } from 'store/slices';
 import { ActionType, getType } from 'typesafe-actions';
 import { v4 } from 'uuid';
 import { Action, State } from '../reducer';
+import { selectCurrentStoryId, selectUid } from '../selectors';
 import {
-  selectFetchStoriesStatus,
-  selectStoriesCount,
-  selectUid,
-} from '../selectors';
-import {
-  AddStoryAction,
   createAddStory,
   createDeleteStory,
   CreateFetchStories,
@@ -38,19 +31,13 @@ import {
   CreateSaveStory,
   createSetCurrentStoryId,
   createSetOne,
-  createSetStoriesCount,
   CreateUpdateStory,
   createUpdateStory,
-  DeleteStoryAction,
   FetchStoriesAction,
   fetchStoriesType,
   FetchStoryAction,
   fetchStoryType,
-  SetCurrentStoryIdAction,
-  SetOneAction,
-  SetStoriesCountAction,
   subscribeToStories,
-  SubscribeToStoriesAction,
   SubscribeToStoriesRequest,
 } from '../slices/canvas';
 import { createSetErrorSnackbar, SetSnackbarAction } from '../slices/snackbar';
@@ -60,8 +47,6 @@ import {
   SetStoryConfig,
   takeUntilSignedOut,
 } from './operators';
-
-type SADAction = SetOneAction | AddStoryAction | DeleteStoryAction;
 
 const createSetStory = ({
   setOptions,
@@ -139,57 +124,68 @@ export const fetchStories: Epic<
     ),
   );
 
-const subscribeAfterSignin: Epic<Action, SubscribeToStoriesRequest, State> = (
-  action$,
-) =>
+export const subscribeAfterSignin: Epic<
+  Action,
+  SubscribeToStoriesRequest,
+  State
+> = (action$) =>
   action$.pipe(
-    ofType<Action, ReturnType<CreateFetchAuthState['success']>>(
-      getType(createFetchAuthState.success),
-    ),
+    ofType<Action, SetUserAction>(getType(createSetUser)),
     map(() => subscribeToStories.request()),
   );
 
-export const subscribeToStoriesEpic: Epic<
-  Action,
-  SubscribeToStoriesAction | SADAction | SetSnackbarAction,
-  State
-> = (action$, state$) => {
-  const status$ = state$.pipe(map(selectFetchStoriesStatus));
-
-  return action$.pipe(
+export const subscribeToStoriesEpic: Epic<Action, Action, State> = (
+  action$,
+  state$,
+) =>
+  action$.pipe(
     ofType<Action, SubscribeToStoriesRequest>(
       getType(subscribeToStories.request),
     ),
     selectState(selectUid)(state$),
     switchMap((uid) =>
-      collectionChanges(storiesCollection.where('authorId', '==', uid)).pipe(
+      fromCollectionRef(storiesCollection.where('authorId', '==', uid), {
+        includeMetadataChanges: true,
+      }).pipe(
         takeUntilSignedOut(state$),
-        mergeMap(identity),
-        mergeMap((documentChange) => {
-          const documentData = documentChange.doc.data() as StoryWithId;
-
-          const newAction$ = (() => {
-            switch (documentChange.type) {
-              case 'added':
-                return of(createAddStory(documentData));
-              case 'modified':
-                return of(createSetOne(documentData));
+        skipWhile((snapshot) => snapshot.metadata.fromCache && snapshot.empty),
+        withLatestFrom(state$.pipe(map(selectCurrentStoryId))),
+        mergeMap(([snapshot, currentStoryId], index) => {
+          const actions: Action[] = snapshot.docChanges().map((change) => {
+            const story = change.doc.data() as StoryWithId;
+            switch (change.type) {
               case 'removed':
-                return of(createDeleteStory({ id: documentData.id }));
+                return createDeleteStory({ id: story.id });
+              case 'modified':
+                return createSetOne(story);
               default:
-                return empty();
+                return createAddStory(story);
             }
-          })();
+          });
 
-          return newAction$;
+          if (index === 0) {
+            if (snapshot.empty) {
+              const id = v4();
+              if (!currentStoryId) {
+                actions.push(createSetCurrentStoryId({ currentStoryId: id }));
+              }
+              actions.push(
+                createSaveStory.request({
+                  id,
+                  name: 'My First Story',
+                  actions: [],
+                  durations: [],
+                  isPublic: false,
+                  authorId: uid,
+                  audioId: '',
+                  audioSrc: '',
+                }),
+              );
+            }
+            actions.push(subscribeToStories.success());
+          }
+          return from(actions);
         }),
-        withLatestFrom(status$),
-        mergeMap(([action, status]) =>
-          from([
-            action,
-            ...(status === 'in progress' ? [subscribeToStories.success()] : []),
-          ]),
-        ),
         catchError(({ message }: Error) =>
           from([
             subscribeToStories.failure(),
@@ -197,64 +193,6 @@ export const subscribeToStoriesEpic: Epic<
           ]),
         ),
       ),
-    ),
-  );
-};
-
-// * collectionChanges does not emit if there are no docs
-// * hence there's no way of knowing if the connection was established or not
-// * additionally fetches stories count to determine whether the first story ought to be created
-const storiesCount: Epic<Action, SetStoriesCountAction, State> = (
-  action$,
-  state$,
-) =>
-  action$.pipe(
-    ofType<Action, ReturnType<CreateFetchAuthState['success']>>(
-      getType(createFetchAuthState.success),
-    ),
-    selectState(selectUid)(state$),
-    exhaustMap((uid) =>
-      from(storiesCollection.where('authorId', '==', uid).get()).pipe(
-        map(({ size }) => size),
-        map(createSetStoriesCount),
-        catchError((error) => {
-          console.log(error); // eslint-disable-line no-console
-          return empty();
-        }),
-      ),
-    ),
-  );
-
-const createFirstStory: Epic<Action, Action, State> = (action$, state$) =>
-  action$.pipe(
-    ofType<Action, SetStoriesCountAction>(getType(createSetStoriesCount)),
-    filter(({ payload }) => payload === 0),
-    selectState(selectUid)(state$),
-    map((uid) =>
-      createSaveStory.request({
-        id: v4(),
-        name: 'My First Story',
-        actions: [],
-        durations: [],
-        isPublic: false,
-        authorId: uid,
-        audioId: '',
-        audioSrc: '',
-      }),
-    ),
-    setStory({ asyncActionCreator: createSaveStory }),
-  );
-
-const setCurrentStory: Epic<Action, SetCurrentStoryIdAction, State> = (
-  action$,
-  state$,
-) =>
-  action$.pipe(
-    ofType<Action, AddStoryAction>(getType(createAddStory)),
-    withLatestFrom(state$.pipe(map(selectStoriesCount))),
-    filter(([, count]) => count === 0),
-    map(([{ payload: { id } }]) =>
-      createSetCurrentStoryId({ currentStoryId: id }),
     ),
   );
 
@@ -265,7 +203,4 @@ export default [
   fetchStories,
   subscribeAfterSignin,
   subscribeToStoriesEpic,
-  storiesCount,
-  createFirstStory,
-  setCurrentStory,
 ];

@@ -45,7 +45,7 @@ const Dashboard: React.FC<DashboardProps> = ({ history }) => {
     if (areThereNoStories) {
       history.push(absoluteRootPaths.canvas);
     }
-  }, [fetchStoriesStatus, areThereNoStories, history]);
+  }, [areThereNoStories, history]);
 
   const currentStoryId = useSelector(selectCurrentStoryId);
 
@@ -72,11 +72,7 @@ const Dashboard: React.FC<DashboardProps> = ({ history }) => {
         {(() => {
           switch (fetchStoriesStatus) {
             case 'in progress':
-              return areThereNoStories ? (
-                'You have no stories right now.'
-              ) : (
-                <Spinner style={{ margin: 'auto' }} />
-              );
+              return <Spinner style={{ margin: 'auto' }} />;
             default: {
               return (
                 <List>

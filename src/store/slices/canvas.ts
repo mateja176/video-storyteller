@@ -15,7 +15,6 @@ export interface CanvasState {
   fetchStoryStatus: ExtendedLoadingStatus;
   fetchStoriesStatus: ExtendedLoadingStatus;
   currentStoryId: StoryWithId['id'];
-  storiesCount: number;
 }
 
 export const initialCanvasState: CanvasState = {
@@ -25,7 +24,6 @@ export const initialCanvasState: CanvasState = {
   fetchStoryStatus: 'not started',
   fetchStoriesStatus: 'not started',
   currentStoryId: '',
-  storiesCount: -1,
 };
 export const setDurationsType = 'canvas/durations/set';
 export const createSetDurations = createAction(
@@ -138,13 +136,6 @@ export const createSetCurrentStoryId = createAction(
 export type CreateSetCurrentStoryId = typeof createSetCurrentStoryId;
 export type SetCurrentStoryIdAction = ReturnType<CreateSetCurrentStoryId>;
 
-export const createSetStoriesCount = createAction(
-  'canvas/stories/count',
-  (payload: CanvasState['storiesCount']) => payload,
-)();
-export type CreateSetStoriesCount = typeof createSetStoriesCount;
-export type SetStoriesCountAction = ReturnType<CreateSetStoriesCount>;
-
 export type CanvasAction =
   | SubscribeToStoriesAction
   | AddStoryAction
@@ -155,8 +146,7 @@ export type CanvasAction =
   | FetchStoriesAction
   | SetDurationsAction
   | SaveStoryAction
-  | UpdateStoryAction
-  | SetStoriesCountAction;
+  | UpdateStoryAction;
 
 export const canvas = createReducer(initialCanvasState)<CanvasAction>({
   'canvas/stories/subscribe/request': (state) => ({
@@ -256,10 +246,5 @@ export const canvas = createReducer(initialCanvasState)<CanvasAction>({
   'canvas/stories/updateOne/failure': (state) => ({
     ...state,
     saveStoryStatus: 'failed',
-  }),
-  'canvas/stories/count': (state, { payload }) => ({
-    ...state,
-    storiesCount: payload,
-    fetchStoriesStatus: payload === 0 ? 'completed' : state.fetchStoriesStatus,
   }),
 });
