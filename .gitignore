@@ -26,3 +26,6 @@ yarn-error.log*
 dist
 
 docs
+
+/firebase-debug.log
+/firestore-debug.log

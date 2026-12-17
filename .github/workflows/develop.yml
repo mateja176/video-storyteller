@@ -10,13 +10,15 @@ jobs:
     runs-on: ubuntu-latest
 
     steps:
-      - uses: actions/checkout@v1
+      - uses: actions/checkout@v4
       - name: Setup node
-        uses: actions/setup-node@v1
+        uses: actions/setup-node@v4
         with:
-          node-version: '12.x'
+          node-version-file: '.nvmrc'
       - name: install
-        run: npm install
+        run: npm ci --ignore-scripts
+      - name: Test story persistence
+        run: npm run test:firestore
       - name: ci
         run: npm run ci
         env:

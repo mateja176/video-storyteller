@@ -1,54 +1,62 @@
 # Video Storyteller
 
-## Conventions
+Video Storyteller lets authors arrange text and images on a canvas, add audio,
+and play back timed edits. Authors can save drafts in Firestore and share
+published stories by URL.
 
-### Commit messages
+## Run the checks locally
 
-[conventional commits](https://www.conventionalcommits.org/en/v1.0.0-beta.3/)
+Use the Node version in `.nvmrc` and Java 17 for the Firestore emulator.
+The following commands run without a Firebase account.
 
-## Alternative packages
+```sh
+nvm install
+nvm use
+npm ci --ignore-scripts
+npm run typecheck
+CI=true npm test -- --runInBand
+npm run test:firestore
+npm run lint
+npm run build
+```
 
-This project was bootstrapped with [Create React App](https://github.com/facebook/create-react-app).
+The install skips package lifecycle scripts, including the Cypress binary
+download and Git hook installation. Run `npx cypress install` separately if
+you need the browser smoke test.
 
-## Available Scripts
+Jest loads the placeholder configuration in `.env.test`. The Firestore test
+starts the emulator on localhost port 8080 with the repository's rules and
+the demo project `demo-video-storyteller`. Leave ports 8080 and 4400 free.
+The Firebase CLI downloads the emulator on the first run and stops it after
+the test. The test saves a draft and verifies that a second user can read
+the published story.
 
-In the project directory, you can run:
+The start and build scripts enable the legacy OpenSSL provider for webpack 4.
+Remove the flag when upgrading the build tooling. A successful build checks
+compilation only. The browser needs the configuration below.
 
-### `npm start`
+## Run the editor
 
-Runs the app in the development mode.
-Open [http://localhost:3000](http://localhost:3000) to view it in the browser.
+Copy `.env.test` to `.env.development.local` and replace the placeholders
+with your development project's public web configuration. Keep local
+overrides out of Git. All 13 variables are required by
+[`src/services/env.ts`](src/services/env.ts).
 
-The page will reload if you make edits.
-You will also see any lint errors in the console.
+- Set the eight `REACT_APP_FIREBASE_CONFIG_*` values from the Firebase web app.
+  Enable Google sign-in, Firestore and Storage in that development project.
+- Set `REACT_APP_STRIPE_PUB`, `REACT_APP_DISQUS_SHORTNAME`,
+  `REACT_APP_LOG_ROCKET_ID`, `REACT_APP_GOOGLE_API_KEY` and
+  `REACT_APP_MIXPANEL_TOKEN` for the corresponding integrations.
 
-### `npm test`
+Run `npm start` and open <http://localhost:3000>. The editor uses the
+configured Firebase project. Only the Firestore integration test connects
+to the local emulator. The image search service has a separate endpoint
+in [`src/models/iconFinder.ts`](src/models/iconFinder.ts).
 
-Launches the test runner in the interactive watch mode.
-See the section about [running tests](https://facebook.github.io/create-react-app/docs/running-tests) for more information.
+For a deployable build, supply the same variables through the build
+environment or `.env.production.local` before running `npm run build`.
 
-### `npm run build`
+## Contributing
 
-Builds the app for production to the `build` folder.
-It correctly bundles React in production mode and optimizes the build for the best performance.
-
-The build is minified and the filenames include the hashes.
-Your app is ready to be deployed!
-
-See the section about [deployment](https://facebook.github.io/create-react-app/docs/deployment) for more information.
-
-### `npm run eject`
-
-**Note: this is a one-way operation. Once you `eject`, you can’t go back!**
-
-If you aren’t satisfied with the build tool and configuration choices, you can `eject` at any time. This command will remove the single build dependency from your project.
-
-Instead, it will copy all the configuration files and the transitive dependencies (Webpack, Babel, ESLint, etc) right into your project so you have full control over them. All of the commands except `eject` will still work, but they will point to the copied scripts so you can tweak them. At this point you’re on your own.
-
-You don’t have to ever use `eject`. The curated feature set is suitable for small and middle deployments, and you shouldn’t feel obligated to use this feature. However we understand that this tool wouldn’t be useful if you couldn’t customize it when you are ready for it.
-
-## Learn More
-
-You can learn more in the [Create React App documentation](https://facebook.github.io/create-react-app/docs/getting-started).
-
-To learn React, check out the [React documentation](https://reactjs.org/).
+Use [Conventional Commits](https://www.conventionalcommits.org/) and follow
+the [contributing guide](CONTRIBUTING.md).

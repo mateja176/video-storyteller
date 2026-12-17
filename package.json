@@ -5,10 +5,12 @@
   "scripts": {
     "analyze": "source-map-explorer 'build/static/js/*.js'",
     "prestart": "ts-node -P tsconfig.scripts.json scripts/createPlaceholderImages.ts",
-    "start": "react-scripts start",
-    "build": "react-scripts build",
+    "start": "react-scripts --openssl-legacy-provider start",
+    "build": "react-scripts --openssl-legacy-provider build",
     "prerender": "react-snapshot",
     "test": "react-scripts test",
+    "test:firestore": "firebase emulators:exec --only firestore --project demo-video-storyteller \"node --test scripts/testFirestore.js\"",
+    "typecheck": "tsc --noEmit",
     "eject": "react-scripts eject",
     "lint": "eslint src/**/*.{ts,tsx}",
     "cpd": "jscpd src --ignore src/assets/img/*",
@@ -85,6 +87,7 @@
   "devDependencies": {
     "@commitlint/cli": "^8.0.0",
     "@commitlint/config-conventional": "^8.0.0",
+    "@firebase/testing": "0.19.0",
     "@semantic-release/changelog": "^3.0.6",
     "@semantic-release/commit-analyzer": "^6.3.3",
     "@semantic-release/git": "^7.0.18",
