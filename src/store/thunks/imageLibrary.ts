@@ -1,31 +1,31 @@
-import { EpicReturnType } from 'models';
-import { ActionsObservable, StateObservable } from 'redux-observable';
 import { ThunkAction } from 'redux-thunk';
-import { of, Subject } from 'rxjs';
-import { tap } from 'rxjs/operators';
-import { createFetchLibraryImages, CreateFetchLibraryImages } from 'store';
-import { epicDependencies, fetchImages, FetchImagesEpic } from '../epic';
+import { isLibraryImagesRequestParams } from 'utils/iconFinder';
 import { Action, State } from '../reducer';
+import {
+  createFetchLibraryImages,
+  libraryImagePageSize,
+} from '../slices/imageLibrary';
 
 export const fetchLibraryImagesThunk = (
-  fetchParams: Parameters<CreateFetchLibraryImages['request']>[0],
-): ThunkAction<
-  Promise<EpicReturnType<FetchImagesEpic>>,
-  State,
-  void,
-  Action
-> => (dispatch, getState) => {
-  const requestLibraryImagesAction = createFetchLibraryImages.request(
-    fetchParams,
-  );
+  query: string,
+  startIndex: number,
+  retry = false,
+): ThunkAction<void, State, void, Action> => (dispatch, getState) => {
+  const { imageLibrary } = getState();
+  if (
+    !query ||
+    query !== imageLibrary.query ||
+    startIndex >= imageLibrary.total
+  ) {
+    return;
+  }
 
-  dispatch(requestLibraryImagesAction);
+  const row = imageLibrary.images[startIndex];
+  if (retry ? !row || !isLibraryImagesRequestParams(row) : row !== undefined) {
+    return;
+  }
 
-  return fetchImages(
-    new ActionsObservable(of(requestLibraryImagesAction)),
-    new StateObservable(new Subject<State>(), getState()),
-    epicDependencies,
-  )
-    .pipe(tap(action => dispatch(action)))
-    .toPromise();
+  const stopIndex =
+    Math.min(startIndex + libraryImagePageSize, imageLibrary.total) - 1;
+  dispatch(createFetchLibraryImages.request({ query, startIndex, stopIndex }));
 };

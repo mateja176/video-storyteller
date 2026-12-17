@@ -5,20 +5,26 @@ import {
   LibraryImages,
   LibraryImagesRequestParams,
 } from 'models/iconFinder';
-import { defaultMinimumBatchSize, WithStartIndex } from 'models/infiniteLoader';
+import { WithStartIndex } from 'models/infiniteLoader';
 import { range } from 'ramda';
 import { IndexRange } from 'react-virtualized';
 import { ActionType, createAction, createAsyncAction } from 'typesafe-actions';
 import { createReducer } from 'utils';
 
 export interface ImageLibraryState {
+  query: string;
   images: LibraryImages;
   total: number;
 }
 
+export const libraryImagePageSize = 30;
+// The proxy accepts offsets through 5000.
+export const libraryImageResultLimit = 5001;
+
 export const initialImageLibraryState: ImageLibraryState = {
+  query: '',
   images: {},
-  total: defaultMinimumBatchSize * 3,
+  total: libraryImagePageSize,
 };
 
 export const createFetchLibraryImages = createAsyncAction(
@@ -42,13 +48,13 @@ export type FetchLibraryImagesFailure = ReturnType<
 >;
 export type FetchLibraryImagesAction = ActionType<CreateFetchLibraryImages>;
 
-export const createResetImageLibrary = createAction('imageLibrary/reset')();
-export type CreateResetImageLibrary = typeof createResetImageLibrary;
-export type ResetImageLibraryAction = ReturnType<CreateResetImageLibrary>;
+export const createSetImageLibraryQuery = createAction('imageLibrary/query')<
+  string
+>();
 
 export type ImageLibraryAction =
   | FetchLibraryImagesAction
-  | ResetImageLibraryAction;
+  | ReturnType<typeof createSetImageLibraryQuery>;
 
 export const imageLibrary = createReducer(initialImageLibraryState)<
   ImageLibraryAction
@@ -66,34 +72,34 @@ export const imageLibrary = createReducer(initialImageLibraryState)<
   'libraryImages/fetch/success': (
     state,
     { payload: { total_count, startIndex, icons } },
-  ) => ({
-    ...state,
-    total: total_count,
-    images: Object.fromEntries(
-      Object.entries(
-        icons.reduce(
-          (images, icon, i) => ({ ...images, [i + startIndex]: icon }),
-          state.images,
-        ),
-      ).filter(
-        // * if more images were requested than were returned
-        ([_, image]) => !(state.total > total_count && image === 'loading'),
+  ) => {
+    const total = Math.min(libraryImageResultLimit, total_count);
+
+    return {
+      ...state,
+      total,
+      images: Object.fromEntries(
+        Object.entries(
+          icons.reduce(
+            (images, icon, i) => ({ ...images, [i + startIndex]: icon }),
+            state.images,
+          ),
+        ).filter(([index]) => Number(index) < total),
       ),
-    ),
-  }),
+    };
+  },
   'libraryImages/fetch/failure': (
     state,
     { payload: { startIndex, stopIndex } },
   ) => ({
     ...state,
-    images: range(startIndex, stopIndex + 1).reduce(
+    images: range(startIndex, Math.min(stopIndex + 1, state.total)).reduce(
       (images, i) => ({ ...images, [i]: { startIndex, stopIndex } }),
       state.images,
     ),
   }),
-  'imageLibrary/reset': (state) => ({
-    ...state,
-    images: initialImageLibraryState.images,
-    total: initialImageLibraryState.total,
+  'imageLibrary/query': (_, { payload: query }) => ({
+    ...initialImageLibraryState,
+    query,
   }),
 });

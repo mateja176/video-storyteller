@@ -4,9 +4,16 @@ import { auth } from 'firebase/app';
 import 'firebase/auth';
 import { createIconFinderSearchUrl, IconfinderResponse } from 'models';
 import { Epic, ofType } from 'redux-observable';
-import { from, of } from 'rxjs';
+import { defer, of } from 'rxjs';
 import { ajax } from 'rxjs/ajax';
-import { catchError, map, switchMap } from 'rxjs/operators';
+import {
+  catchError,
+  filter,
+  map,
+  mergeMap,
+  switchMap,
+  takeUntil,
+} from 'rxjs/operators';
 import { getType } from 'typesafe-actions';
 import { Action, State } from '../reducer';
 import {
@@ -36,13 +43,13 @@ export type FetchImagesEpic = Epic<
   State
 >;
 
-export const fetchImages: FetchImagesEpic = (action$) =>
+export const fetchImages: FetchImagesEpic = (action$, state$) =>
   action$.pipe(
     ofType<Action, FetchLibraryImagesRequest>(
       getType(createFetchLibraryImages.request),
     ),
-    switchMap(({ payload: { query, startIndex, stopIndex } }) =>
-      from(readSearchAuthorization()).pipe(
+    mergeMap(({ payload: { query, startIndex, stopIndex } }) =>
+      defer(readSearchAuthorization).pipe(
         switchMap((authorization) => {
           if (!authorization) {
             return of(searchFailure(startIndex, stopIndex));
@@ -58,17 +65,26 @@ export const fetchImages: FetchImagesEpic = (action$) =>
             },
           }).pipe(
             map(({ response }) => response as IconfinderResponse),
-            map(({ icons, total_count }) =>
-              createFetchLibraryImages.success({
+            map(({ icons, total_count }) => {
+              const expected =
+                Math.min(total_count, stopIndex + 1) - startIndex;
+              if (icons.length < expected) {
+                return searchFailure(startIndex, stopIndex);
+              }
+              return createFetchLibraryImages.success({
                 icons,
                 total_count,
                 startIndex,
-              }),
-            ),
-            catchError(() => of(searchFailure(startIndex, stopIndex))),
+              });
+            }),
           );
         }),
         catchError(() => of(searchFailure(startIndex, stopIndex))),
+        takeUntil(
+          state$.pipe(
+            filter(({ imageLibrary }) => imageLibrary.query !== query),
+          ),
+        ),
       ),
     ),
   );

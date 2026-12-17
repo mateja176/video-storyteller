@@ -3,11 +3,6 @@ import { State } from '../reducer';
 
 export const selectImageLibrary = ({ imageLibrary }: State) => imageLibrary;
 
-export const selectLibraryImageTotal = createSelector(
-  selectImageLibrary,
-  ({ total }) => total,
-);
-
 export const selectLibraryImages = createSelector(
   selectImageLibrary,
   ({ images }) => images,
