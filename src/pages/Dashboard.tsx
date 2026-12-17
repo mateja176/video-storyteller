@@ -11,7 +11,6 @@ import {
 } from '@material-ui/core';
 import { Edit, Public, Tv } from '@material-ui/icons';
 import { Link, Spinner, Tooltip } from 'components';
-import 'firebase/analytics';
 import { add } from 'ramda';
 import React from 'react';
 import { useSelector } from 'react-redux';

@@ -7,86 +7,97 @@ import thunk from 'redux-thunk';
 import { epic, epicDependencies, EpicDependencies } from './epic';
 import reducer, { Action, State } from './reducer';
 
-const SECRET_PAYLOAD_KEYS = [
+const REDACTED = '[redacted]';
+
+const SECRET_KEYS = [
+  'ststokenmanager',
+  'accesstoken',
+  'refreshtoken',
   'token',
   'access_token',
   'client_secret',
   'authorization',
-  'Authorization',
 ];
 
-const isSecretString = (value: unknown): value is string =>
-  typeof value === 'string' && value !== '';
+const isSecretKey = (key: string): boolean =>
+  SECRET_KEYS.includes(key.toLowerCase());
+
+const hasSecretValue = (value: unknown): boolean => {
+  if (typeof value === 'string') {
+    return value !== '';
+  }
+  return value !== null && value !== undefined && typeof value === 'object';
+};
+
+const isPlainObject = (
+  value: unknown,
+): value is { [key: string]: unknown } => {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+    return false;
+  }
+  const proto = Object.getPrototypeOf(value);
+  return proto === Object.prototype || proto === null;
+};
+
+const sanitizeValue = (
+  value: unknown,
+  seen: ReadonlyArray<unknown> = [],
+): unknown => {
+  if (!value || typeof value !== 'object' || seen.includes(value)) {
+    return value;
+  }
+
+  const nextSeen = [...seen, value];
+
+  if (Array.isArray(value)) {
+    const sanitizedItems = value.map(item => sanitizeValue(item, nextSeen));
+    const changed = sanitizedItems.some((item, index) => item !== value[index]);
+    return changed ? sanitizedItems : value;
+  }
+
+  if (!isPlainObject(value)) {
+    return value;
+  }
+
+  const entries = Object.entries(value);
+  const sanitizedEntries = entries.map(([key, entryValue]): [
+    string,
+    unknown,
+  ] => {
+    if (isSecretKey(key) && hasSecretValue(entryValue)) {
+      return [key, REDACTED];
+    }
+    return [key, sanitizeValue(entryValue, nextSeen)];
+  });
+
+  const changed = sanitizedEntries.some(
+    ([, sanitizedEntryValue], index) =>
+      sanitizedEntryValue !== entries[index][1],
+  );
+  if (!changed) {
+    return value;
+  }
+
+  return sanitizedEntries.reduce<{ [key: string]: unknown }>(
+    (acc, [key, entryValue]) => ({ ...acc, [key]: entryValue }),
+    {},
+  );
+};
 
 export const sanitizeLogRocketAction = <T extends { payload?: unknown }>(
   action: T,
 ): T => {
-  if (
-    !action ||
-    typeof action !== 'object' ||
-    !action.payload ||
-    typeof action.payload !== 'object'
-  ) {
+  if (!action || typeof action !== 'object') {
     return action;
   }
-  const payload = action.payload as { [key: string]: unknown };
-  const redactedFields = SECRET_PAYLOAD_KEYS.reduce<{ [key: string]: string }>(
-    (acc, key) =>
-      isSecretString(payload[key]) ? { ...acc, [key]: '[redacted]' } : acc,
-    {},
-  );
-  const rawHeaders = payload.headers;
-  const headerEntries =
-    rawHeaders && typeof rawHeaders === 'object' && !Array.isArray(rawHeaders)
-      ? Object.entries(rawHeaders as { [key: string]: unknown })
-      : [];
-  const redactedHeaders = headerEntries.reduce<{ [key: string]: unknown }>(
-    (acc, [key, value]) => ({
-      ...acc,
-      [key]:
-        key.toLowerCase() === 'authorization' && isSecretString(value)
-          ? '[redacted]'
-          : value,
-    }),
-    {},
-  );
-  const headersChanged = headerEntries.some(
-    ([key, value]) => redactedHeaders[key] !== value,
-  );
-  if (Object.keys(redactedFields).length === 0 && !headersChanged) {
-    return action;
-  }
-  return {
-    ...action,
-    payload: {
-      ...payload,
-      ...redactedFields,
-      ...(headerEntries.length > 0 ? { headers: redactedHeaders } : {}),
-    },
-  };
+  return sanitizeValue(action) as T;
 };
 
-type SanitizableState = { imageLibrary?: { token?: unknown } };
-
-export const sanitizeLogRocketState = <T extends SanitizableState>(
-  state: T,
-): T => {
-  if (
-    !state ||
-    typeof state !== 'object' ||
-    !state.imageLibrary ||
-    typeof state.imageLibrary !== 'object' ||
-    !('token' in state.imageLibrary)
-  ) {
+export const sanitizeLogRocketState = <T>(state: T): T => {
+  if (!state || typeof state !== 'object') {
     return state;
   }
-  return {
-    ...state,
-    imageLibrary: {
-      ...state.imageLibrary,
-      token: '[redacted]',
-    },
-  };
+  return sanitizeValue(state) as T;
 };
 
 const epicMiddleware = createEpicMiddleware<
@@ -119,14 +130,12 @@ export default () => {
   } else {
     const store = createStore(
       reducer,
-      composeWithDevTools(
-        applyMiddleware(
-          ...middleware.concat(
-            LogRocket.reduxMiddleware({
-              actionSanitizer: sanitizeLogRocketAction,
-              stateSanitizer: sanitizeLogRocketState,
-            }),
-          ),
+      applyMiddleware(
+        ...middleware.concat(
+          LogRocket.reduxMiddleware({
+            actionSanitizer: sanitizeLogRocketAction,
+            stateSanitizer: sanitizeLogRocketState,
+          }),
         ),
       ),
     );

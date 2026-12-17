@@ -5,7 +5,6 @@ import {
   ThemeProvider,
 } from '@material-ui/core';
 import { Snackbar } from 'components';
-import 'firebase/analytics';
 import { CreateSimpleAction, WithColors } from 'models';
 import React, { FC, useEffect } from 'react';
 import { hot } from 'react-hot-loader';

@@ -1,4 +1,3 @@
-import 'firebase/analytics';
 import { auth } from 'firebase/app';
 import 'firebase/auth';
 import LogRocket from 'logrocket';

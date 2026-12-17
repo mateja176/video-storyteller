@@ -1,4 +1,3 @@
-import 'firebase/analytics';
 import { createBrowserHistory } from 'history';
 import { analytics } from './analytics';
 

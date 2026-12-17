@@ -62,7 +62,6 @@ import {
   EditorState,
   RichUtils,
 } from 'draft-js';
-import 'firebase/analytics';
 import { debounce } from 'lodash';
 import { ExtendedLoadingStatus, WithStoryId, workspaceClassName } from 'models';
 import { Images } from 'pages/Images';

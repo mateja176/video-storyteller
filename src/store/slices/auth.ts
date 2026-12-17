@@ -45,10 +45,25 @@ export const createFetchAuthState = createAsyncAction(
 export type CreateFetchAuthState = typeof createFetchAuthState;
 export type FetchAuthStateAction = ActionType<CreateFetchAuthState>;
 
+const toUser = ({
+  uid,
+  displayName,
+  email,
+  phoneNumber,
+  photoURL,
+}: FirebaseUser): User => ({
+  uid,
+  displayName,
+  email,
+  phoneNumber,
+  photoURL,
+});
+
 export const authStateChangeType = 'auth/state/change';
 export const createAuthStateChange = createAction(
   authStateChangeType,
-  (user: FirebaseUser) => (user ? (user.toJSON() as User) : null),
+  (firebaseUser: FirebaseUser | null): User | null =>
+    firebaseUser ? toUser(firebaseUser) : null,
 )();
 export type CreateAuthStateChange = typeof createAuthStateChange;
 export type AuthStateChangeAction = ReturnType<CreateAuthStateChange>;
