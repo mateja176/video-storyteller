@@ -76,16 +76,23 @@ const Images: React.FC<ImagesProps> = ({
   const loading = useSelector(selectAreLibraryImagesLoading);
 
   const [query, setQuery] = React.useState('');
-  const searchTimer = React.useRef<number>();
   const normalizedQuery = query.trim();
 
-  React.useEffect(
-    () => () => {
-      window.clearTimeout(searchTimer.current);
+  React.useEffect(() => {
+    if (!normalizedQuery) {
       dispatch(createSetImageLibraryQuery(''));
-    },
-    [dispatch],
-  );
+      return undefined;
+    }
+
+    const timer = window.setTimeout(() => {
+      dispatch(createSetImageLibraryQuery(normalizedQuery));
+    }, 500);
+
+    return () => {
+      window.clearTimeout(timer);
+      dispatch(createSetImageLibraryQuery(''));
+    };
+  }, [dispatch, normalizedQuery]);
 
   const loadVisiblePages = ({ startIndex, stopIndex }: IndexRange) => {
     const firstPage = Math.floor(startIndex / libraryImagePageSize);
@@ -148,21 +155,7 @@ const Images: React.FC<ImagesProps> = ({
       <TextField
         id="image-library-search"
         value={query}
-        onChange={({ target: { value } }) => {
-          setQuery(value);
-          const nextQuery = value.trim();
-          if (nextQuery === normalizedQuery) {
-            return;
-          }
-
-          window.clearTimeout(searchTimer.current);
-          dispatch(createSetImageLibraryQuery(''));
-          if (nextQuery) {
-            searchTimer.current = window.setTimeout(() => {
-              dispatch(createSetImageLibraryQuery(nextQuery));
-            }, 500);
-          }
-        }}
+        onChange={({ target: { value } }) => setQuery(value)}
         label="Search available images"
         variant="outlined"
         InputProps={{

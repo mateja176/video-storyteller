@@ -21,6 +21,8 @@ import { fetchImages } from 'store/epic';
 import { storageImageWidth } from 'styles';
 import Images from './Images';
 
+const mockGetIdToken = jest.fn();
+
 jest.mock('rxjs/ajax', () => ({ ajax: jest.fn() }));
 
 jest.mock('firebase/app', () => ({
@@ -38,12 +40,16 @@ jest.mock('react-virtualized', () => ({
   }) => children({ height: 250, width: 250 }),
 }));
 
+jest.mock('react-virtualized/dist/commonjs/utils/animationFrame', () => ({
+  raf: (callback: () => void) => setTimeout(callback, 16),
+  caf: (id: ReturnType<typeof setTimeout>) => clearTimeout(id),
+}));
+
 jest.mock('./ImageRow', () => ({
   ImageRow: ({ tags }: Icon) => <span>{tags[0]}</span>,
 }));
 
 const request = ajax as jest.MockedFunction<typeof ajax>;
-const mockGetIdToken = jest.fn();
 const searchUrl = 'http://localhost/iconfinderSearch';
 const originalSearchUrl = process.env.REACT_APP_ICONFINDER_SEARCH_URL;
 
