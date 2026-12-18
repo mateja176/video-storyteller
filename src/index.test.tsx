@@ -124,4 +124,25 @@ describe('production artifact checker', () => {
       cleanupDir(dir);
     }
   });
+
+  it.each([
+    'isomorphic-fetch',
+    'node-fetch',
+    'cross-fetch',
+    'fbjs/lib/fetch',
+    'whatwg-fetch',
+  ])('rejects fetch-chain reference (%s) in a production chunk', token => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'vs-45-'));
+    try {
+      writeFixture(dir, {
+        'index.html': '<script type="module" src="/static/main.js"></script>',
+        'static/main.js': `const pkg = "${token}"; console.log(pkg);`,
+      });
+      const result = runChecker(dir);
+      expect(result.status).not.toBe(0);
+      expect(result.stderr).toMatch(/Unexpected fetch-chain reference/);
+    } finally {
+      cleanupDir(dir);
+    }
+  });
 });

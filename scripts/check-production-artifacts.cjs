@@ -3,6 +3,8 @@ const { join } = require('node:path');
 
 const FORBIDDEN_SW_ARTIFACT_RE =
   /^(?:service-worker\.js|precache-manifest(?:\.[a-f0-9]+)?\.js|.*workbox.*)$/i;
+const FORBIDDEN_FETCH_CHAIN_RE =
+  /isomorphic-fetch|node-fetch|cross-fetch|fbjs\/lib\/fetch|whatwg-fetch/i;
 
 const verifyProductionArtifacts = (buildDir = 'build') => {
   for (const entry of readdirSync(buildDir, {
@@ -40,6 +42,14 @@ const verifyProductionArtifacts = (buildDir = 'build') => {
         throw new Error(
           `Unexpected legacy Firebase/RxFire reference in the production build: ${path}`,
         );
+      }
+      if (/\.js$/i.test(entry.name)) {
+        const fetchMatch = content.match(FORBIDDEN_FETCH_CHAIN_RE);
+        if (fetchMatch) {
+          throw new Error(
+            `Unexpected fetch-chain reference (${fetchMatch[0]}) in the production build: ${path}`,
+          );
+        }
       }
       if (
         /\.(?:js|html)$/i.test(entry.name) &&

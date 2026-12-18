@@ -46,6 +46,7 @@ const InlineStyles: React.FC<InlineStylesControlsProps> = ({
         return (
           <ListItem
             button
+            aria-label={label}
             style={{ height: '100%' }}
             key={label}
             onMouseDown={e => {

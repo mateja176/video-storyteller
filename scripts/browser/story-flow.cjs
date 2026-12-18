@@ -1137,7 +1137,187 @@ async function storyFlow(
     );
 
     // -------------------------------------------------------------------------
-    // Scenario 6 (VS-19): Token & Secret Isolation
+    // Scenario 6 (VS-45): Draft.js Rich Text Round Trip (Reload + Public Share)
+    // -------------------------------------------------------------------------
+    const richTextStoryUrl = await createStory('Browser test rich text');
+    const richTextStoryId = extractStoryId(richTextStoryUrl);
+    const richTextContent = 'Styled rich text scene';
+
+    const textTemplate = page
+      .locator('.right-drawer [draggable=true]')
+      .filter({ has: page.locator('[contenteditable=true]') })
+      .first();
+    if (!(await textTemplate.isVisible())) {
+      await button('Toggle text blocks').click();
+      await textTemplate.waitFor({ state: 'visible' });
+    }
+    await textTemplate.dragTo(page.locator('.canvas-wrapper > div').first(), {
+      sourcePosition: { x: 4, y: 4 },
+      targetPosition: { x: 380, y: 220 },
+    });
+    await editor.getByText('Hello World', { exact: true }).waitFor();
+    await editor.click();
+    await page.keyboard.press('Control+a');
+    await page.keyboard.insertText(richTextContent);
+    await editor.getByText(richTextContent, { exact: true }).waitFor();
+
+    await page.keyboard.press('Control+a');
+    await button('Bold').click();
+
+    await button('initial').click();
+    const xLargeItem = page.getByRole('menuitem', {
+      name: 'x-large',
+      exact: true,
+    });
+    await xLargeItem.waitFor({ state: 'visible' });
+    await xLargeItem.click();
+    await xLargeItem.waitFor({ state: 'hidden' });
+
+    await button('Color').click();
+    const redSwatch = page.locator('.github-picker [title="#B80000"]');
+    await redSwatch.waitFor({ state: 'visible' });
+    await redSwatch.click();
+    await redSwatch.waitFor({ state: 'hidden' });
+
+    await button('Block type').click();
+    const blockquoteItem = page.getByRole('menuitem', {
+      name: 'Blockquote',
+      exact: true,
+    });
+    await blockquoteItem.waitFor({ state: 'visible' });
+    await blockquoteItem.click();
+    await blockquoteItem.waitFor({ state: 'hidden' });
+
+    await page
+      .locator('.canvas-wrapper')
+      .click({ position: { x: 80, y: 80 } });
+    await cards.nth(1).waitFor();
+
+    const richTextSavePromise = page.waitForResponse(
+      (res) =>
+        res.request().method() === 'PUT' &&
+        res.url() === `${apiOrigin}/api/stories/${richTextStoryId}` &&
+        res.status() === 200,
+    );
+    await saveCurrentStory();
+    await richTextSavePromise;
+
+    await page.reload();
+    await editor.getByText(richTextContent, { exact: true }).waitFor();
+
+    const savedRichTextPayload = await page.evaluate(
+      async ({ apiBase, storyId, token }) => {
+        const res = await fetch(`${apiBase}/api/stories/${storyId}`, {
+          headers: { Authorization: `Bearer ${token}` },
+        });
+        return { status: res.status, body: await res.json() };
+      },
+      { apiBase: apiOrigin, storyId: richTextStoryId, token: authToken },
+    );
+    const editTextAction =
+      savedRichTextPayload.status === 200 &&
+      savedRichTextPayload.body &&
+      savedRichTextPayload.body.story &&
+      Array.isArray(savedRichTextPayload.body.story.actions)
+        ? savedRichTextPayload.body.story.actions.find(
+            (action) => action.type === 'update/editText',
+          )
+        : null;
+    const savedRawState =
+      editTextAction &&
+      editTextAction.payload &&
+      editTextAction.payload.payload &&
+      editTextAction.payload.payload.block &&
+      editTextAction.payload.payload.block.editorState;
+    const savedBlock =
+      savedRawState &&
+      Array.isArray(savedRawState.blocks) &&
+      savedRawState.blocks[0];
+    const savedStyles =
+      savedBlock && Array.isArray(savedBlock.inlineStyleRanges)
+        ? savedBlock.inlineStyleRanges
+            .filter(
+              (range) =>
+                range.offset === 0 && range.length === richTextContent.length,
+            )
+            .map((range) => range.style)
+        : [];
+    if (
+      savedRichTextPayload.status !== 200 ||
+      !savedBlock ||
+      savedBlock.text !== richTextContent ||
+      savedBlock.type !== 'blockquote' ||
+      !savedStyles.includes('BOLD') ||
+      !savedStyles.includes('#b80000') ||
+      !savedStyles.includes('x-large')
+    ) {
+      throw new Error(
+        `Saved story API payload missing expected RawDraftContentState: ${JSON.stringify(
+          { status: savedRichTextPayload.status, savedRawState },
+        )}`,
+      );
+    }
+
+    async function assertRenderedRichText(targetPage, label) {
+      const targetText = targetPage
+        .locator('.canvas-wrapper [contenteditable=true]')
+        .getByText(richTextContent, { exact: true });
+      await targetText.waitFor({ state: 'visible' });
+      const renderedStyles = await targetText.evaluate((el) => {
+        const styledSpan = el.closest('span[style]') || el.parentElement;
+        const computed = window.getComputedStyle(styledSpan || el);
+        return {
+          inBlockquote: Boolean(el.closest('.RichEditor-blockquote')),
+          fontWeight: computed.fontWeight,
+          color: computed.color,
+          inlineFontSize: styledSpan ? styledSpan.style.fontSize : '',
+        };
+      });
+      const isBold =
+        renderedStyles.fontWeight === 'bold' ||
+        Number(renderedStyles.fontWeight) >= 700;
+      if (
+        !renderedStyles.inBlockquote ||
+        !isBold ||
+        renderedStyles.color !== 'rgb(184, 0, 0)' ||
+        renderedStyles.inlineFontSize !== 'x-large'
+      ) {
+        throw new Error(
+          `Rendered rich text styles missing in ${label}: ${JSON.stringify(
+            renderedStyles,
+          )}`,
+        );
+      }
+    }
+
+    await assertRenderedRichText(page, 'reloaded Canvas editor');
+
+    await setPublicState(richTextStoryId, true);
+    anonContext = await context.browser().newContext({
+      viewport: { width: 1440, height: 1000 },
+      serviceWorkers: 'block',
+    });
+    await installLoopbackRoutes(anonContext, false);
+    await anonContext.addInitScript((appOrigin) => {
+      if (window.location.origin !== appOrigin) return;
+      localStorage.setItem('shouldRunTour', 'false');
+    }, origin);
+    const richTextAnonPage = await anonContext.newPage();
+    richTextAnonPage.setDefaultTimeout(30000);
+    richTextAnonPage.on('pageerror', (error) =>
+      pageErrors.push(`anon-richtext: ${error.message}`),
+    );
+    await richTextAnonPage.goto(richTextStoryUrl);
+    await assertRenderedRichText(richTextAnonPage, 'public shared view');
+    await anonContext.close();
+    anonContext = null;
+
+    report.push(
+      'VS-45: Verified Draft.js rich text (BOLD, #b80000, x-large, blockquote) round-trip across PUT/GET API RawDraftContentState, Canvas reload, and unauthenticated public share',
+    );
+
+    // -------------------------------------------------------------------------
+    // Scenario 7 (VS-19): Token & Secret Isolation
     // -------------------------------------------------------------------------
     const isolation = await page.evaluate(() => {
       const jwtRegex = /eyJ[A-Za-z0-9_-]{6,}\.[A-Za-z0-9_-]{6,}\.[A-Za-z0-9_-]{6,}/;
