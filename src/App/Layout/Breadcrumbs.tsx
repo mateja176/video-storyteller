@@ -9,7 +9,7 @@ import { startCase } from 'lodash';
 import { take } from 'ramda';
 import React, { FC } from 'react';
 import { useSelector } from 'react-redux';
-import { RouteComponentProps, withRouter } from 'react-router';
+import { RouteComponentProps, withRouter } from 'react-router-dom';
 import { selectDictionary, selectPageFound } from 'store';
 import urlJoin from 'url-join';
 

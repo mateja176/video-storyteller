@@ -45,13 +45,7 @@
       rel="stylesheet"
       href="https://fonts.googleapis.com/icon?family=Material+Icons"
     />
-    <script
-      src="https://www.paypal.com/sdk/js?client-id=%REACT_APP_PAYPAL_CLIENT_ID%"
-      async
-      defer
-    ></script>
-    <script src="https://js.stripe.com/v3/" async defer></script>
-    <% if (process.env.NODE_ENV === 'production') { %>
+    <% if (process.env.NODE_ENV === 'production' && process.env.REACT_APP_DRIFT_ID) { %>
     <script async defer>
       /* eslint-disable */
       !(function() {

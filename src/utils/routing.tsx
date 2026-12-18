@@ -13,9 +13,6 @@ export const rootPathnames = [
   'dashboard',
   // 'count',
   'images',
-  // 'store',
-  // 'checkoutForm',
-  // 'list',
   'canvas',
   'profile',
 ] as const;

@@ -8,8 +8,6 @@ export interface Env {
   cognitoDomain: string;
   cognitoClientId: string;
   cognitoRedirectUri: string;
-  stripePub: string;
-  disqusShortname: string;
   logRocketId: string;
   googleApiKey: string;
   mixpanelToken: string;
@@ -44,8 +42,6 @@ export const resolveEnv = (
     ),
     cognitoClientId: (rawEnv.REACT_APP_COGNITO_CLIENT_ID || '').trim(),
     cognitoRedirectUri: (rawEnv.REACT_APP_COGNITO_REDIRECT_URI || '').trim(),
-    stripePub: (rawEnv.REACT_APP_STRIPE_PUB || '').trim(),
-    disqusShortname: (rawEnv.REACT_APP_DISQUS_SHORTNAME || '').trim(),
     logRocketId: (rawEnv.REACT_APP_LOG_ROCKET_ID || '').trim(),
     googleApiKey: (rawEnv.REACT_APP_GOOGLE_API_KEY || '').trim(),
     mixpanelToken: (rawEnv.REACT_APP_MIXPANEL_TOKEN || '').trim(),

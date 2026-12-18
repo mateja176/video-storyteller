@@ -102,6 +102,12 @@ const verifyProductionArtifacts = (buildDir = 'build') => {
           `Unexpected source map reference in the production build: ${path}`,
         );
       }
+      if (
+        /\.html$/i.test(entry.name) &&
+        /%REACT_APP_[A-Z0-9_]+%|(?:www\.paypal\.com\/sdk\/js|js\.stripe\.com\/v3\/)/i.test(content)
+      ) {
+        throw new Error('Unexpected integration in production HTML: ' + path);
+      }
       if (/@devtools-(?:page|extension)\b/.test(content)) {
         throw new Error('Unexpected remote DevTools bridge in ' + path);
       }

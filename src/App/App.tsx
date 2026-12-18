@@ -8,7 +8,7 @@ import { Snackbar } from 'components';
 import { CreateSimpleAction, WithColors } from 'models';
 import React, { FC, useEffect } from 'react';
 import { connect, useSelector } from 'react-redux';
-import { useHistory } from 'react-router';
+import { useHistory } from 'react-router-dom';
 import { analytics, env } from 'services';
 import {
   createFetchAuthState,

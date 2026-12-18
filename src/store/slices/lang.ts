@@ -18,8 +18,6 @@ const en = {
   increment: 'Increment',
   decrement: 'Decrement',
   upload: 'Upload',
-  store: 'Store',
-  list: 'List',
   canvas: 'Canvas',
   signOut: 'Sign out',
   signIn: 'Sign in',
@@ -45,7 +43,6 @@ const en = {
   or: 'or',
   uploaded: 'Uploaded',
   purchased: 'Purchased',
-  checkoutForm: 'Checkout Form',
 };
 
 export type Dictionary = typeof en;
@@ -75,8 +72,6 @@ const initialState: LangState = {
       increment: 'Zuhname',
       decrement: 'Abnahme',
       upload: 'Hochladen',
-      store: 'Geschäft',
-      list: 'Liste',
       canvas: 'Malerleinwand',
       signOut: 'Ausloggen',
       signIn: 'Einloggen',
@@ -102,7 +97,6 @@ const initialState: LangState = {
       or: 'oder',
       uploaded: 'Hochgeladen',
       purchased: 'Gekauft',
-      checkoutForm: 'Checkout Formular',
     },
   },
 };

@@ -1,7 +1,5 @@
 import { Theme } from '@material-ui/core';
 import { CSSProperties } from 'react';
-import { ReactStripeElements } from 'react-stripe-elements';
-import { NonUndefined } from 'utility-types';
 
 export interface WithId {
   id: string;
@@ -44,7 +42,3 @@ export const extendedLoadingStatuses: ExtendedLoadingStatus[] = [
   ...loadingStatuses,
   'failed',
 ];
-
-export type Stripe = NonUndefined<
-  ReactStripeElements.StripeProviderProps['stripe']
->;

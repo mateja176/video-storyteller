@@ -43,6 +43,22 @@ const runChecker = (dir: string) =>
   spawnSync(process.execPath, [CHECKER_SCRIPT, dir], { encoding: 'utf8' });
 
 describe('production artifact checker', () => {
+  it.each([
+    'https://www.paypal.com/sdk/js?client-id=fixture',
+    'https://js.stripe.com/v3/',
+    '%REACT_APP_DRIFT_ID%',
+  ])('rejects obsolete or unconfigured integrations in HTML (%s)', value => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'vs-30-'));
+    try {
+      writeFixture(dir, { 'index.html': `<script src="${value}"></script>` });
+      const result = runChecker(dir);
+      expect(result.status).not.toBe(0);
+      expect(result.stderr).toMatch(/Unexpected integration in production HTML/);
+    } finally {
+      cleanupDir(dir);
+    }
+  });
+
   it('rejects the remote DevTools bridge in a production chunk', () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'vs-29-'));
     try {

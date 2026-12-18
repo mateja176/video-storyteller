@@ -20,7 +20,7 @@ import { Link, Tooltip } from 'components';
 import { countBy } from 'lodash';
 import React, { CSSProperties, FC, useState } from 'react';
 import { useSelector } from 'react-redux';
-import { RouteComponentProps, withRouter } from 'react-router';
+import { RouteComponentProps, withRouter } from 'react-router-dom';
 import { Dictionary, selectDictionary } from 'store';
 import urlJoin from 'url-join';
 import { absolutePaths, absoluteRootPaths, paths } from 'utils';
@@ -93,24 +93,6 @@ const getPrivateNavItems: GetNavItems = dict => [
       },
     ],
   },
-  // {
-  //   text: dict[paths.store],
-  //   path: absolutePaths.store,
-  //   icon: <Store />,
-  //   childNavItems: [],
-  // },
-  // {
-  //   text: dict[paths.checkoutForm],
-  //   path: absolutePaths.checkoutForm,
-  //   icon: <Money />,
-  //   childNavItems: [],
-  // },
-  // {
-  //   text: dict[paths.list],
-  //   path: absolutePaths.list,
-  //   icon: <ListIcon />,
-  //   childNavItems: [],
-  // },
   {
     text: dict[paths.canvas],
     path: absolutePaths.canvas,

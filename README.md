@@ -98,8 +98,7 @@ Production builds require `REACT_APP_AUTH_MODE=cognito` (the default) and leave
 - `REACT_APP_COGNITO_REDIRECT_URI`: Optional; defaults to
   `${window.location.origin}/auth/callback`.
 - Optional telemetry/integration keys (`REACT_APP_LOG_ROCKET_ID`,
-  `REACT_APP_MIXPANEL_TOKEN`, `REACT_APP_STRIPE_PUB`,
-  `REACT_APP_DISQUS_SHORTNAME`, `REACT_APP_GOOGLE_API_KEY`) are non-fatal when
+  `REACT_APP_MIXPANEL_TOKEN`, `REACT_APP_DRIFT_ID`, `REACT_APP_GOOGLE_API_KEY`) are non-fatal when
   unset.
 
 ## Deploy to AWS
