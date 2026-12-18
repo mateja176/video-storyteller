@@ -13,7 +13,7 @@
     "synth": "npm run build && cdk synth --no-lookups"
   },
   "dependencies": {
-    "aws-cdk-lib": "^2.278.0",
+    "aws-cdk-lib": "^2.279.0",
     "constructs": "^10.8.1",
     "esbuild": "^0.28.2"
   },
