@@ -1,6 +1,5 @@
 import { updateActionTypes } from 'models';
 import { Dispatch } from 'redux';
-// @ts-ignore
 import { ActionCreators as InstrumentActionCreators } from 'redux-devtools-instrument';
 import { toObject } from 'utils';
 import {

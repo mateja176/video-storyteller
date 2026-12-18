@@ -102,6 +102,9 @@ const verifyProductionArtifacts = (buildDir = 'build') => {
           `Unexpected source map reference in the production build: ${path}`,
         );
       }
+      if (/@devtools-(?:page|extension)\b/.test(content)) {
+        throw new Error('Unexpected remote DevTools bridge in ' + path);
+      }
       if (/\.js$/i.test(entry.name) && /firebase\/auth|rxfire/i.test(content)) {
         throw new Error(
           `Unexpected legacy Firebase/RxFire reference in the production build: ${path}`,

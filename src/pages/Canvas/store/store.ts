@@ -6,14 +6,14 @@ import {
   applyMiddleware,
   bindActionCreators,
   combineReducers,
+  compose,
   createStore,
   Dispatch,
   Middleware,
   Reducer,
 } from 'redux';
-import { composeWithDevTools as composeWithReduxDevTools } from 'redux-devtools-extension';
+import instrument from 'redux-devtools-instrument';
 import { createSelector, Selector } from 'reselect';
-import { composeWithDevTools as composeWithIntegratedDevTools } from 'services';
 import audio, { AudioAction } from './audio';
 import blockStates, { BlockStatesAction } from './blockStates';
 import { analyticsMiddleware } from './middleware';
@@ -38,16 +38,6 @@ const reducer: Reducer<State, ActionWithMeta> = combineReducers(
   actionReducerMap,
 );
 
-const composeWithDevTools =
-  '__REDUX_DEVTOOLS_EXTENSION__' in window
-    ? composeWithReduxDevTools
-    : composeWithIntegratedDevTools;
-
-const composeEnhancers = composeWithDevTools({
-  name: 'Canvas Store',
-  maxAge: 1000,
-});
-
 export type DispatchExt = {};
 const middleware: Middleware<DispatchExt, State, Dispatch>[] = [
   analyticsMiddleware,
@@ -55,7 +45,10 @@ const middleware: Middleware<DispatchExt, State, Dispatch>[] = [
 
 export const store = createStore(
   reducer,
-  /* preloaded state */ composeEnhancers(applyMiddleware(...middleware)),
+  compose(
+    applyMiddleware(...middleware),
+    instrument(undefined, { maxAge: 1000 }),
+  ),
 );
 
 export const selectBlockStates = (state: State) => state.blockStates;

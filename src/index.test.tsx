@@ -42,7 +42,21 @@ const cleanupDir = (dir: string): void => {
 const runChecker = (dir: string) =>
   spawnSync(process.execPath, [CHECKER_SCRIPT, dir], { encoding: 'utf8' });
 
-describe('production artifact checker (VS-26)', () => {
+describe('production artifact checker', () => {
+  it('rejects the remote DevTools bridge in a production chunk', () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'vs-29-'));
+    try {
+      writeFixture(dir, {
+        'static/js/main.chunk.js': 'const source = "@devtools-page";',
+      });
+      const result = runChecker(dir);
+      expect(result.status).not.toBe(0);
+      expect(result.stderr).toMatch(/Unexpected remote DevTools bridge/);
+    } finally {
+      cleanupDir(dir);
+    }
+  });
+
   it('rejects built scripts that register a service worker', () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'vs-26-'));
     try {
