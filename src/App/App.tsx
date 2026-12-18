@@ -7,7 +7,6 @@ import {
 import { Snackbar } from 'components';
 import { CreateSimpleAction, WithColors } from 'models';
 import React, { FC, useEffect } from 'react';
-import { hot } from 'react-hot-loader';
 import { connect, useSelector } from 'react-redux';
 import { useHistory } from 'react-router';
 import { analytics, env } from 'services';
@@ -101,14 +100,12 @@ const App: FC<AppProps> = ({ getAuthState, isSignedIn, themeOptions }) => {
   );
 };
 
-export default hot(module)(
-  connect(
-    (state: State) => ({
-      themeOptions: selectTheme(state),
-      isSignedIn: selectIsSignedIn(state),
-    }),
-    {
-      getAuthState: createFetchAuthState.request,
-    },
-  )(App),
-);
+export default connect(
+  (state: State) => ({
+    themeOptions: selectTheme(state),
+    isSignedIn: selectIsSignedIn(state),
+  }),
+  {
+    getAuthState: createFetchAuthState.request,
+  },
+)(App);

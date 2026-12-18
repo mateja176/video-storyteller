@@ -276,7 +276,9 @@ async function storyFlow(
     // Scenario 1 (VS-1): Local Auth Sign-In & Story Lifecycle
     // -------------------------------------------------------------------------
     await page.goto(`${origin}/`);
-    const signInButton = page.getByRole('button', { name: /Sign in/i });
+    const signInButton = page
+      .getByRole('main')
+      .getByRole('button', { name: /Sign in/i });
     await signInButton.waitFor({ state: 'visible' });
     await signInButton.click();
 

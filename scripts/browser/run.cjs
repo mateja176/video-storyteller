@@ -293,7 +293,6 @@ async function main() {
       origin,
     );
 
-    // npm scripts put the project's transitive npm 6 ahead of the host npm.
     const npm = process.env.npm_execpath || 'npm';
     await launch(children, 'CRA dev server', npm, ['start'], {
       cwd: root,

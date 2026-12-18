@@ -16,11 +16,8 @@
     "ci": "cross-env NODE_OPTIONS=--max_old_space_size=4096 CI=true concurrently --kill-others-on-fail --names cpd,lint,test,build --prefix-colors white,cyan,yellow,magenta npm:cpd npm:lint npm:test npm:build",
     "serve:build": "http-server build",
     "commitlint": "commitlint --from HEAD~1",
-    "cypress:run": "cypress run",
-    "cypress:open": "cypress open",
     "docs": "typedoc --out docs src",
-    "docs:deploy": "surge docs --domain https://video-storyteller-docs.surge.sh",
-    "semantic-release": "semantic-release"
+    "docs:deploy": "surge docs --domain https://video-storyteller-docs.surge.sh"
   },
   "dependencies": {
     "@material-ui/core": "^4.1.3",
@@ -50,7 +47,6 @@
     "react-dropzone": "^10.2.1",
     "react-google-font-loader": "^1.1.0",
     "react-grid-layout": "^0.18.3",
-    "react-hot-loader": "^4.8.2",
     "react-joyride": "^2.2.1",
     "react-kawaii": "^0.16.0",
     "react-pose": "^4.0.9",
@@ -75,12 +71,6 @@
   "devDependencies": {
     "@commitlint/cli": "^8.0.0",
     "@commitlint/config-conventional": "^8.0.0",
-    "@semantic-release/changelog": "^3.0.6",
-    "@semantic-release/commit-analyzer": "^6.3.3",
-    "@semantic-release/git": "^7.0.18",
-    "@semantic-release/github": "^7.0.5",
-    "@semantic-release/npm": "^5.3.5",
-    "@semantic-release/release-notes-generator": "^7.3.5",
     "@testing-library/jest-dom": "^5.5.0",
     "@testing-library/react": "^10.0.2",
     "@types/color": "^3.0.0",
@@ -98,7 +88,6 @@
     "@types/react-copy-to-clipboard": "^4.3.0",
     "@types/react-dom": "^16.8.4",
     "@types/react-grid-layout": "^0.17.1",
-    "@types/react-hot-loader": "^4.1.0",
     "@types/react-kawaii": "^0.11.0",
     "@types/react-redux": "^7.1.2",
     "@types/react-router-dom": "^5.1.4",
@@ -113,11 +102,9 @@
     "babel-plugin-require-context-hook": "^1.0.0",
     "concurrently": "^5.1.0",
     "cross-env": "^7.0.2",
-    "cypress": "^4.4.0",
     "dotenv": "^8.2.0",
     "eslint": "^6.6.0",
     "eslint-config-airbnb": "^18.0.1",
-    "eslint-plugin-cypress": "^2.2.1",
     "eslint-plugin-html": "^6.0.0",
     "eslint-plugin-immutable": "^1.0.0",
     "eslint-plugin-import": "^2.16.0",
@@ -135,7 +122,6 @@
     "polyfill-object.fromentries": "^1.0.1",
     "prettier": "^2.0.4",
     "react-scripts": "^3.2.0",
-    "semantic-release": "^17.0.4",
     "surge": "^0.21.3",
     "ts-node": "^8.5.0",
     "ts-toolbelt": "^6.4.2",
@@ -170,8 +156,7 @@
     "redux",
     "react-redux",
     "react-router",
-    "react-starter-kit",
-    "react-hot-loader"
+    "react-starter-kit"
   ],
   "bit": {
     "env": {

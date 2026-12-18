@@ -62,9 +62,9 @@ CI=true npm run build
 npm run test:browser
 ```
 
-The root install skips lifecycle scripts (including the legacy Cypress binary
-download and Git hooks). See [scripts/browser/README.md](scripts/browser/README.md)
-for Playwright CLI and Chromium setup.
+The root install skips lifecycle scripts (including local Git hooks). See
+[scripts/browser/README.md](scripts/browser/README.md) for Playwright CLI and
+Chromium setup.
 
 The [verification workflow](.github/workflows/verify.yml) runs `backend`,
 `infra`, `frontend`, and `browser` jobs on every push and pull request.

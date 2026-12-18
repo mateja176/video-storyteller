@@ -1,6 +1,6 @@
 {
   "extends": ["react-app", "airbnb"],
-  "plugins": ["immutable", "prefer-arrow", "prettier", "html", "cypress"],
+  "plugins": ["immutable", "prefer-arrow", "prettier", "html"],
   "parserOptions": {
     "project": "./tsconfig.json"
   },
@@ -44,8 +44,7 @@
   },
   "env": {
     "browser": true,
-    "jest": true,
-    "cypress/globals": true
+    "jest": true
   },
   "overrides": [
     {
