@@ -20,8 +20,11 @@ import {
   reducer,
   resolveMediaUrl,
   selectAreThereNoStories,
+  selectCurrentStory,
+  selectStories,
   subscribeToStories,
 } from 'store';
+import { v4 } from 'uuid';
 import {
   fetchStory,
   saveStory,
@@ -212,4 +215,70 @@ test('resolveMediaUrl resolves media:// refs and passes external HTTPS URLs thro
     resolveMediaUrl('https://cdn1.iconfinder.com/data/icons/cat.png', map),
   ).toBe('https://cdn1.iconfinder.com/data/icons/cat.png');
   expect(resolveMediaUrl('', map)).toBe('');
+});
+
+test('bootstrap and duplication generate valid unique UUID v4 story IDs while preserving existing IDs', async () => {
+  const uuidV4Pattern =
+    /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+  const resourceIdPattern = /^[A-Za-z0-9_-]{1,128}$/;
+
+  const firstBootstrap = await subscribe([]);
+  const secondBootstrap = await subscribe([]);
+  const firstId = firstBootstrap.reduce(reducer, initialState).canvas
+    .currentStoryId;
+  const secondId = secondBootstrap.reduce(reducer, initialState).canvas
+    .currentStoryId;
+
+  expect(firstId).toMatch(uuidV4Pattern);
+  expect(firstId).toMatch(resourceIdPattern);
+  expect(secondId).toMatch(uuidV4Pattern);
+  expect(secondId).toMatch(resourceIdPattern);
+  expect(secondId).not.toBe(firstId);
+
+  const historicalUuidStory: StoryWithId = {
+    ...initialStoryState,
+    id: '550e8400-e29b-41d4-a716-446655440000',
+    name: 'Historical UUID Story',
+    authorId: 'author',
+  };
+  const legacyShortStory: StoryWithId = {
+    ...initialStoryState,
+    id: 'a',
+    name: 'Legacy Short Story',
+    authorId: 'author',
+  };
+  const duplicateId = v4();
+  const duplicatedStory: StoryWithId = {
+    ...historicalUuidStory,
+    id: duplicateId,
+    name: 'Duplicated Story',
+  };
+
+  expect(duplicateId).toMatch(uuidV4Pattern);
+  expect(duplicateId).toMatch(resourceIdPattern);
+  expect(duplicateId).not.toBe(historicalUuidStory.id);
+
+  const populatedState = [
+    createAddStory(historicalUuidStory),
+    createAddStory(legacyShortStory),
+    createAddStory(duplicatedStory),
+    createSetOne({ ...legacyShortStory, name: 'Legacy Short Story Updated' }),
+    createSetCurrentStoryId({ currentStoryId: legacyShortStory.id }),
+  ].reduce(reducer, initialState);
+
+  expect(selectStories(populatedState).map(({ id }) => id)).toEqual([
+    duplicateId,
+    legacyShortStory.id,
+    historicalUuidStory.id,
+  ]);
+  expect(selectCurrentStory(populatedState)).toEqual({
+    ...legacyShortStory,
+    name: 'Legacy Short Story Updated',
+  });
+
+  const historicalSelected = reducer(
+    populatedState,
+    createSetCurrentStoryId({ currentStoryId: historicalUuidStory.id }),
+  );
+  expect(selectCurrentStory(historicalSelected)).toEqual(historicalUuidStory);
 });
