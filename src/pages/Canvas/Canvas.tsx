@@ -1,5 +1,3 @@
-/* eslint-disable indent */
-
 import {
   Box,
   Drawer,
@@ -344,14 +342,12 @@ const Canvas: React.FC<CanvasProps> = ({
   const [, dropRef] = useDrop<DropAction, CreateAction, void>({
     accept: [...draggables],
     drop: (action, monitor): CreateAction | undefined => {
-      setRightDrawerOccupant('none'); // eslint-disable-line no-use-before-define
+      setRightDrawerOccupant('none');
 
       const offset = monitor.getSourceClientOffset() || { x: 0, y: 0 };
 
       const id = v4();
-      // eslint-disable-next-line no-use-before-define
       const left = offset.x - miniDrawerWidth - transformState.x / scale;
-      // eslint-disable-next-line no-use-before-define
       const top = offset.y - headerAndControlsHeight - transformState.y / scale;
 
       switch (action.type) {
@@ -406,7 +402,6 @@ const Canvas: React.FC<CanvasProps> = ({
     },
   });
 
-  // eslint-disable-next-line max-len
   const [focusedEditorState, setFocusedEditorState] = React.useState<
     EditorState
   >(EditorState.createEmpty());
@@ -446,7 +441,7 @@ const Canvas: React.FC<CanvasProps> = ({
         clientCoordsRef.current = clientCoords; // eslint-disable-line
       }, 300),
     [],
-  ); // eslint-disable-line react-hooks/exhaustive-deps
+  );
 
   const handleZoom = React.useMemo(() => {
     const setTransform = (instance: PanZoom) => {
@@ -827,7 +822,6 @@ const Canvas: React.FC<CanvasProps> = ({
     return () => {
       window.onbeforeunload = null; // eslint-disable-line
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [shouldPromptToSave]);
 
   const rowListItemIconStyle = {

@@ -1,5 +1,3 @@
-/* eslint-disable camelcase */
-
 import { mediaItemToStorageFile } from 'models';
 import { Epic, ofType } from 'redux-observable';
 import { from, of } from 'rxjs';

@@ -1,5 +1,3 @@
-/* eslint-disable indent */
-
 import { PayloadAction } from 'typesafe-actions';
 
 export const setIsLoading = <State extends { isLoading: boolean }>(

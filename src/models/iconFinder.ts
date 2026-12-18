@@ -1,5 +1,3 @@
-/* eslint-disable camelcase */
-
 import { IndexRange } from 'react-virtualized';
 
 export interface Container {

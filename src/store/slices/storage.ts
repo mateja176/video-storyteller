@@ -1,5 +1,3 @@
-/* eslint-disable indent */
-
 import { StorageFile, StorageFiles } from 'models';
 import { ActionType, createAction, createAsyncAction } from 'typesafe-actions';
 import { createReducer } from 'utils';

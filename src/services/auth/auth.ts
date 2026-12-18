@@ -1,5 +1,3 @@
-/* eslint-disable camelcase */
-
 import { User } from 'models';
 import { BehaviorSubject, Observable, ReplaySubject } from 'rxjs';
 import { Env, env as defaultEnv } from '../env';

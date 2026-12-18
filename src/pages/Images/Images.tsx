@@ -1,6 +1,3 @@
-/* eslint-disable camelcase */
-/* eslint-disable react/jsx-curly-newline */
-
 import {
   Box,
   CircularProgress,

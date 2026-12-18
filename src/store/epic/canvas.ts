@@ -1,5 +1,3 @@
-/* eslint-disable indent */
-
 import { Epic, ofType } from 'redux-observable';
 import { defer, from } from 'rxjs';
 import {

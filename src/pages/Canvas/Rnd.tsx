@@ -1,5 +1,3 @@
-/* eslint-disable indent */
-
 import rndDragPreview from 'assets/img/rnd-drag-preview.png';
 import { SimpleAction } from 'models';
 import { Resizable, ResizeDirection, ResizableProps } from 're-resizable';

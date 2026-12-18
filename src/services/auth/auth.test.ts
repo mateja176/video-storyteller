@@ -1,5 +1,3 @@
-/* eslint-disable camelcase */
-
 import crypto from 'crypto';
 import { resolveEnv } from '../env';
 import {

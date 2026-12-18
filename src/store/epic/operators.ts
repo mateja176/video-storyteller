@@ -1,5 +1,3 @@
-/* eslint-disable indent */
-
 import { FilterActionByType, SimpleAction } from 'models';
 import { StoryWithId } from 'pages/Canvas/CanvasContext';
 import { Selector } from 'react-redux';

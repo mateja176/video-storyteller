@@ -32,7 +32,7 @@ interface IChildNavItem {
 }
 
 interface INavItem extends IChildNavItem {
-  childNavItems: INavItems; // eslint-disable-line no-use-before-define
+  childNavItems: INavItems;
 }
 
 type INavItems = INavItem[];

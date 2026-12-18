@@ -1,5 +1,3 @@
-/* eslint-disable indent */
-
 import { ExtendedLoadingStatus, WithId } from 'models';
 import { StoryWithId } from 'pages/Canvas/CanvasContext';
 import { update } from 'ramda';

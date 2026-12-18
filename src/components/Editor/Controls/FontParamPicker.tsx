@@ -1,5 +1,3 @@
-/* eslint-disable indent */
-
 import {
   ClickAwayListener,
   ListItem,
@@ -87,10 +85,8 @@ export const createFontParamPicker = <Param extends FontParam>({
   selected,
   onSelect,
 }: FontParamPickerProps<Param>) => {
-  // eslint-disable-next-line react-hooks/rules-of-hooks
   const [open, setOpen] = React.useState(false);
 
-  // eslint-disable-next-line react-hooks/rules-of-hooks
   const anchorRef = React.useRef<HTMLDivElement>(null);
 
   return (

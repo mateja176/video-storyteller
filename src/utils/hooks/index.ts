@@ -1,5 +1,3 @@
-/* eslint-disable indent */
-
 import { useMediaQuery, useTheme } from '@material-ui/core';
 import { equals } from 'ramda';
 import React from 'react';

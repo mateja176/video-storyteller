@@ -1,5 +1,3 @@
-/* eslint-disable indent */
-
 import { updateActionTypes, WithId } from 'models';
 import { nth, update } from 'ramda';
 import { Tuple } from 'ts-toolbelt';

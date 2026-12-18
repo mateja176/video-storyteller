@@ -1,4 +1,3 @@
-/* eslint-disable indent */
 import { isEqual } from 'lodash';
 import {
   either,
@@ -46,7 +45,7 @@ export const cache = <I, O>(f: (i: I) => O) => {
     if (equals(i, previousInput)) {
       return null;
     } else {
-      previousInput = i; // eslint-disable-line
+      previousInput = i;
       return f(i);
     }
   };
