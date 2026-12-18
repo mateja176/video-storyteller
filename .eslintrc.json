@@ -1,6 +1,6 @@
 {
   "extends": ["react-app", "airbnb"],
-  "plugins": ["immutable", "prefer-arrow", "prettier", "html"],
+  "plugins": ["immutable", "prefer-arrow", "prettier"],
   "parserOptions": {
     "project": "./tsconfig.json"
   },

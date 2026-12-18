@@ -14,7 +14,6 @@ import { createSetTheatricalMode, selectTheatricalMode } from 'store';
 import { createToolbarStyles } from 'styles';
 import { useActions } from 'utils';
 import Breadcrumbs from './Breadcrumbs';
-import Footer from './Footer';
 import Header from './Header';
 import Nav from './Nav';
 
@@ -135,7 +134,6 @@ const Layout: FC<LayoutProps> = ({
       >
         {children}
       </main>
-      <Footer />
     </section>
   );
 };
