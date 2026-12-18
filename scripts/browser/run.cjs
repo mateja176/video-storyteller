@@ -294,13 +294,12 @@ async function main() {
     );
 
     const npm = process.env.npm_execpath || 'npm';
-    await launch(children, 'CRA dev server', npm, ['start'], {
+    await launch(children, 'Vite dev server', npm, ['start'], {
       cwd: root,
       env: {
         ...process.env,
         HOST: host,
         PORT: String(appPort),
-        BROWSER: 'none',
         CI: 'true',
         REACT_APP_API_URL: apiOrigin,
         REACT_APP_AUTH_MODE: 'local',

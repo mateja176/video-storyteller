@@ -282,7 +282,7 @@ Confirm in **APIs & Services -> OAuth consent screen** that the app is published
 
 - Set `REACT_APP_API_URL=""` so API calls stay same-origin through CloudFront `/api/*`.
 - Explicitly set `REACT_APP_COGNITO_REDIRECT_URI=""` to block any inherited shell or `.env` value. With `REACT_APP_COGNITO_REDIRECT_URI` empty, `src/services/auth/auth.ts` uses `${window.location.origin}/auth/callback`. During sign-in, the SPA writes `vs_auth_pkce` (`codeVerifier` and `state`) to `window.sessionStorage` on the active origin and exchanges the authorization code at `${COGNITO_DOMAIN}/oauth2/token` upon return to `/auth/callback`. Keeping the redirect URI same-origin avoids `Invalid or expired OAuth state parameter` failures.
-- `npm run build` enforces `GENERATE_SOURCEMAP=false` and runs `scripts/check-production-artifacts.cjs`, failing if source maps or legacy Firebase/RxFire references appear in `build/`.
+- `npm run build` uses Vite with source maps disabled and runs `scripts/check-production-artifacts.cjs`, failing if source maps or legacy Firebase/RxFire references appear in `build/`.
 - `FrontendBucket` does not enable S3 versioning. Save a durable compressed archive under `$RELEASE_ARCHIVE_DIR` (and mirror it to long-term release storage if needed) before uploading.
 - Never use `--delete` during a rollout. Keep prior immutable hashed assets under `static/` so active viewers and rollbacks never hit missing JS/CSS chunks, and upload `index.html` last.
 
@@ -321,7 +321,7 @@ publish_frontend_dir() {
     # 4. Invalidate non-hashed entrypoints (add "/service-worker.js" only if upgrading from a legacy build that shipped one)
     aws cloudfront create-invalidation \
       --distribution-id "$DIST_ID" \
-      --paths "/index.html" "/asset-manifest.json" "/manifest.json" "/"
+      --paths "/index.html" "/manifest.json" "/"
   )
 }
 ```

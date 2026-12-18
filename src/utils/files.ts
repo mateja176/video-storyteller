@@ -1,10 +1,8 @@
-import * as filePath from 'path';
-
-export const getFileName = (src: string) =>
-  filePath
-    .basename(src)
-    .split(filePath.extname(src))
-    .join('');
+export const getFileName = (src: string) => {
+  const name = src.slice(src.lastIndexOf('/') + 1);
+  const extension = name.lastIndexOf('.');
+  return extension > 0 ? name.slice(0, extension) : name;
+};
 
 // Match the byte limits and media type patterns in the AWS API media contract.
 export const mediaUploadLimits = { image: 20, audio: 50 };

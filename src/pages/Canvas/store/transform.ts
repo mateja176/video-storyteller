@@ -1,5 +1,4 @@
 import { PanZoom } from 'panzoom';
-import { Tuple } from 'ts-toolbelt';
 import { createAction } from 'typesafe-actions';
 import { createReducer } from 'utils';
 
@@ -68,6 +67,6 @@ export const transformActionTypes = [
   setTransformType,
   ...scaleTypes,
   ...positionTypes,
-] as Tuple.Concat<typeof scaleTypes, typeof positionTypes>;
+] as const;
 export type TransformActionTypes = typeof transformActionTypes;
 export type TransformActionType = TransformActionTypes[number];

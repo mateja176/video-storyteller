@@ -56,8 +56,8 @@ CI=true npm test -- --runInBand src/pages/Canvas/playbackModel.test.tsx
   - `jest`: `29.7.0`
   - `@testing-library/react`: `10.0.2`
   - `react`: `16.13.1`
-  - `typescript`: `3.8.3`
-  - `eslint`: `6.8.0`
+  - `typescript`: `5.8.3`
+  - `eslint`: `8.57.1`
 - **Expected run time**: about 45–70 seconds.
 - **Exit codes**:
   - `0`: All 11 default tests (hide-first-card switch histories, cancellation/unmount/single-completion checks, `F1`–`F5` regressions, `seed=1014`, minimizer self-check, all 25/25 generated histories `1001..1025`, and coverage assertions) passed with zero skipped tests, zero mismatches, and zero console errors.

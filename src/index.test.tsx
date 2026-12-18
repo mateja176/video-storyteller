@@ -10,12 +10,6 @@ const CHECKER_SCRIPT = path.resolve(
   'check-production-artifacts.cjs',
 );
 
-const CRA_SW_STUB =
-  '// Welcome to your Workbox-powered service worker!\nworkbox.precaching.precacheAndRoute([]);';
-const CRA_PRECACHE_STUB =
-  'self.__precacheManifest = (self.__precacheManifest || []).concat([]);';
-const PRECACHE_NAME = 'precache-manifest.bddeedce391902e593d9e31e89d0b8d9.js';
-
 const writeFixture = (
   dir: string,
   files: Record<string, string>,
@@ -80,15 +74,6 @@ describe('production artifact checker', () => {
         'index.html': '<!doctype html><div id="root"></div>',
         'static/js/main.chunk.js':
           'navigator.serviceWorker.register("/service-worker.js");',
-        'service-worker.js': CRA_SW_STUB,
-        [PRECACHE_NAME]: CRA_PRECACHE_STUB,
-        'asset-manifest.json': JSON.stringify({
-          files: {
-            'index.html': '/index.html',
-            'service-worker.js': '/service-worker.js',
-            [PRECACHE_NAME]: `/${PRECACHE_NAME}`,
-          },
-        }),
       });
 
       const result = runChecker(dir);
@@ -99,42 +84,24 @@ describe('production artifact checker', () => {
     }
   });
 
-  it('prunes generated CRA Workbox artifacts and manifest entries while keeping SPA files', () => {
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'vs-26-'));
+  it('rejects stale Workbox files without modifying build output', () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'vs-34-'));
     try {
+      const name = 'precache-manifest.1234abcd.js';
       writeFixture(dir, {
-        'index.html': '<!doctype html><div id="root"></div>',
-        'static/js/main.chunk.js': 'console.log("ok");',
-        'service-worker.js': CRA_SW_STUB,
-        [PRECACHE_NAME]: CRA_PRECACHE_STUB,
-        'asset-manifest.json': JSON.stringify({
-          files: {
-            'index.html': '/index.html',
-            'main.js': '/static/js/main.chunk.js',
-            'service-worker.js': '/service-worker.js',
-            [PRECACHE_NAME]: `/${PRECACHE_NAME}`,
-          },
-        }),
+        'index.html': '<script type="module" src="/static/main.js"></script>',
+        'static/main.js': 'console.log("ok");',
       });
-
-      const result = runChecker(dir);
-      expect(result.status).toBe(0);
-      expect(fs.existsSync(path.join(dir, 'service-worker.js'))).toBe(false);
-      expect(fs.existsSync(path.join(dir, PRECACHE_NAME))).toBe(false);
-
-      const manifest = JSON.parse(
-        fs.readFileSync(path.join(dir, 'asset-manifest.json'), 'utf8'),
-      );
-      expect(manifest.files).toEqual({
-        'index.html': '/index.html',
-        'main.js': '/static/js/main.chunk.js',
-      });
+      expect(runChecker(dir).status).toBe(0);
+      writeFixture(dir, { [name]: 'self.__precacheManifest = [];' });
+      expect(runChecker(dir).status).not.toBe(0);
+      expect(fs.existsSync(path.join(dir, name))).toBe(true);
     } finally {
       cleanupDir(dir);
     }
   });
 
-  it('rejects non-CRA service workers and preserves source-map and Firebase checks', () => {
+  it('rejects service workers and preserves source-map and Firebase checks', () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'vs-26-'));
     try {
       writeFixture(dir, {

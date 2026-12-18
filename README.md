@@ -80,7 +80,8 @@ loopback IconFinder fixture):
 HOST=127.0.0.1 PORT=4000 AUTH_MODE=local ALLOWED_ORIGINS=http://localhost:3000,http://127.0.0.1:3000 npm --prefix backend run start:local
 ```
 
-In a second terminal, start the React editor pointed at the local backend:
+In a second terminal, start the Vite development server with the local backend.
+Save your work before editing reducers because Vite reloads the page when they change.
 
 ```sh
 REACT_APP_API_URL=http://127.0.0.1:4000 REACT_APP_AUTH_MODE=local npm start
