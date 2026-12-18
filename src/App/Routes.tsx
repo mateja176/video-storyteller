@@ -1,4 +1,4 @@
-import { useMediaQuery, useTheme } from '@material-ui/core';
+import { Fade, useMediaQuery, useTheme } from '@material-ui/core';
 import { PageRoute } from 'components';
 import { Switch } from 'containers';
 import AuthCallback from 'pages/AuthCallback';
@@ -11,18 +11,12 @@ import React, { FC } from 'react';
 import { DndProvider } from 'react-dnd-cjs';
 import HTML5Backend from 'react-dnd-html5-backend-cjs';
 import TouchBackend from 'react-dnd-touch-backend-cjs';
-import posed, { PoseGroup } from 'react-pose';
 import { Redirect, Route } from 'react-router-dom';
 import {
   absoluteRootPathnames,
   absoluteRootPaths,
   textRootPathnames,
 } from 'utils';
-
-const RouteContainer = posed.div({
-  enter: { opacity: 1 },
-  exit: { opacity: 0 },
-});
 
 const routedPages = {
   Signin,
@@ -45,8 +39,8 @@ const Routes: FC<RoutesProps> = ({ isSignedIn }) => {
     <DndProvider backend={isMediumScreen ? TouchBackend : HTML5Backend}>
       <Route
         render={({ location }) => (
-          <PoseGroup>
-            <RouteContainer key={location.pathname}>
+          <Fade in key={location.pathname}>
+            <div>
               <Switch location={location}>
                 <Route path="/auth/callback" component={AuthCallback} />
                 <Route
@@ -82,8 +76,8 @@ const Routes: FC<RoutesProps> = ({ isSignedIn }) => {
                   />
                 ))}
               </Switch>
-            </RouteContainer>
-          </PoseGroup>
+            </div>
+          </Fade>
         )}
       />
     </DndProvider>

@@ -146,7 +146,7 @@ import {
   initialStoryMonitorState,
   StoryWithId,
 } from './CanvasContext';
-import DevTools, { miniDrawerWidth } from './DevTools';
+import Timeline, { miniDrawerWidth } from './DevTools';
 import OptionWithPopover from './OptionWithPopover';
 import Rnd from './Rnd';
 import {
@@ -169,7 +169,6 @@ import {
   selectAudioSrc,
   selectBlockStates,
   selectTransform,
-  store,
   useActions,
   useSelector,
 } from './store';
@@ -1798,7 +1797,7 @@ const Canvas: React.FC<CanvasProps> = ({
                 },
               }}
             >
-              <DevTools store={store} />
+              <Timeline />
             </CanvasContext.Provider>
           </Paper>
         </Box>

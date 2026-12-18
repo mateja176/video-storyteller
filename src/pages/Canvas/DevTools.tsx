@@ -47,7 +47,7 @@ import { equals, findLastIndex, init, insert, last, nth, update } from 'ramda';
 import React from 'react';
 import GridLayout from 'react-grid-layout';
 import 'react-grid-layout/css/styles.css';
-import { createDevTools } from 'redux-devtools';
+import { connect, Provider } from 'react-redux';
 import { analytics } from 'services';
 import { createListItemIconStyle, listItemStyle } from 'styles';
 import { Tuple } from 'ts-toolbelt';
@@ -1323,5 +1323,14 @@ const StoryMonitor = ({
   );
 };
 
-// @ts-ignore
-export default createDevTools(<StoryMonitor />);
+const ConnectedMonitor = connect(
+  (state: Omit<MonitorProps, 'dispatch'>) => state,
+)(StoryMonitor);
+
+const Timeline = () => (
+  <Provider store={store.liftedStore}>
+    <ConnectedMonitor />
+  </Provider>
+);
+
+export default Timeline;

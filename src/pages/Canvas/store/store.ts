@@ -9,8 +9,8 @@ import {
   compose,
   createStore,
   Dispatch,
-  Middleware,
   Reducer,
+  StoreEnhancer,
 } from 'redux';
 import instrument from 'redux-devtools-instrument';
 import { createSelector, Selector } from 'reselect';
@@ -38,17 +38,12 @@ const reducer: Reducer<State, ActionWithMeta> = combineReducers(
   actionReducerMap,
 );
 
-export type DispatchExt = {};
-const middleware: Middleware<DispatchExt, State, Dispatch>[] = [
-  analyticsMiddleware,
-];
+const withAnalytics: StoreEnhancer = applyMiddleware(analyticsMiddleware);
+const withHistory = instrument(undefined, { maxAge: 1000 });
 
 export const store = createStore(
   reducer,
-  compose(
-    applyMiddleware(...middleware),
-    instrument(undefined, { maxAge: 1000 }),
-  ),
+  compose(withAnalytics, withHistory) as typeof withHistory,
 );
 
 export const selectBlockStates = (state: State) => state.blockStates;

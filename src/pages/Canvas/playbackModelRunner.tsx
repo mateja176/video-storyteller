@@ -9,7 +9,7 @@ import {
   initialStoryState,
   StoryWithId,
 } from './CanvasContext';
-import DevTools from './DevTools';
+import Timeline from './DevTools';
 import {
   createInitialModelState,
   formatCommand,
@@ -26,18 +26,7 @@ import {
 import { Action, createSetPosition, store } from './store';
 import { ActionCreators } from './utils';
 
-interface LiftedStoreShape {
-  dispatch: (action: unknown) => unknown;
-  getState: () => {
-    currentStateIndex: number;
-    stagedActionIds: number[];
-    skippedActionIds: number[];
-  };
-}
-
-const { liftedStore } = (store as unknown) as {
-  liftedStore: LiftedStoreShape;
-};
+const { liftedStore } = store;
 
 interface Cell<T> {
   get: () => T;
@@ -130,7 +119,7 @@ const ModelPlaybackHarness: React.FC<HarnessProps> = ({
           setDurations: ((next: number[]) => setDurations(next)) as any,
         }}
       >
-        <DevTools store={store} />
+        <Timeline />
       </CanvasContext.Provider>
     </Context.Provider>
   );
