@@ -2,7 +2,7 @@ import { Fade, useMediaQuery, useTheme } from '@material-ui/core';
 import { PageRoute } from 'components';
 import { Switch } from 'containers';
 import AuthCallback from 'pages/AuthCallback';
-import Canvas from 'pages/Canvas';
+import type { CanvasProps } from 'pages/Canvas';
 import Dashboard from 'pages/Dashboard';
 import Images from 'pages/Images';
 import Profile from 'pages/Profile';
@@ -17,6 +17,14 @@ import {
   absoluteRootPaths,
   textRootPathnames,
 } from 'utils';
+
+const LazyCanvas = React.lazy(() => import('pages/Canvas'));
+
+const Canvas: FC<CanvasProps> = props => (
+  <React.Suspense fallback={<div role="status">Loading story…</div>}>
+    <LazyCanvas {...props} />
+  </React.Suspense>
+);
 
 const routedPages = {
   Signin,

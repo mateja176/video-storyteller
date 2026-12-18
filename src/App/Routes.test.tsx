@@ -165,6 +165,9 @@ describe('Routes', () => {
     );
 
     expect(queryByText('Sign in')).toBeNull();
+    await act(async () => {
+      await import('pages/Canvas');
+    });
     await flushPromises();
     expect(publicSpy).toHaveBeenCalledWith('pub-story-1');
 
