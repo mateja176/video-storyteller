@@ -9,7 +9,7 @@
     "test:browser": "node scripts/browser/run.cjs",
     "typecheck": "tsc --noEmit",
     "lint": "eslint \"src/**/*.{ts,tsx}\"",
-    "cpd": "jscpd src --ignore src/assets/img/*",
+    "cpd": "jscpd src --ignore \"src/assets/img/**\" --reporters console",
     "ci": "cross-env NODE_OPTIONS=--max_old_space_size=4096 CI=true concurrently --kill-others-on-fail --names cpd,lint,test,build --prefix-colors white,cyan,yellow,magenta npm:cpd npm:lint npm:test npm:build",
     "commitlint": "commitlint --from HEAD~1",
     "prepare": "husky"
@@ -99,7 +99,7 @@
     "jest": "^30.5.2",
     "jest-canvas-mock": "^2.5.8",
     "jest-environment-jsdom": "^30.5.2",
-    "jscpd": "^3.2.0",
+    "jscpd": "^5.4.3",
     "matchmedia-polyfill": "^0.3.2",
     "polyfill-object.fromentries": "^1.0.1",
     "prettier": "^2.0.4",
