@@ -1485,4 +1485,170 @@ describe('Lambda HTTP API v2 entrypoint (backend/src/lambda.ts)', () => {
     });
     assert.equal(secretFetches, 1);
   });
+
+  it('presigns nonempty image and audio PUTs without empty-body checksums while signing content-length, expiry, and keeping GET response checksum mode unchanged', async () => {
+    const awsEnvOverrides: Record<string, string | undefined> = {
+      AWS_REGION: 'us-east-1',
+      AWS_ACCESS_KEY_ID: 'AKIAIOSFODNN7EXAMPLE',
+      AWS_SECRET_ACCESS_KEY: 'wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY',
+      AWS_EC2_METADATA_DISABLED: 'true',
+      AWS_SDK_LOAD_CONFIG: '0',
+      AWS_CONFIG_FILE: '/dev/null',
+      AWS_SHARED_CREDENTIALS_FILE: '/dev/null',
+      AWS_SESSION_TOKEN: undefined,
+      AWS_PROFILE: undefined,
+      AWS_DEFAULT_REGION: undefined,
+      AWS_REQUEST_CHECKSUM_CALCULATION: undefined,
+      AWS_RESPONSE_CHECKSUM_VALIDATION: undefined,
+    };
+    const previousEnv = new Map<string, string | undefined>();
+    for (const [key, value] of Object.entries(awsEnvOverrides)) {
+      previousEnv.set(key, process.env[key]);
+      if (value === undefined) {
+        delete process.env[key];
+      } else {
+        process.env[key] = value;
+      }
+    }
+
+    try {
+      const nowMs = Date.parse('2026-12-17T18:00:00.000Z');
+      const db = new MockDynamoTable();
+      const lambdaHandler = createLambdaHandler(
+        {
+          TABLE_NAME: 'vs-prod-table',
+          MEDIA_BUCKET_NAME: 'vs-prod-media-bucket',
+          COGNITO_USER_POOL_ID: 'us-east-1_example',
+          COGNITO_CLIENT_ID: 'spa-client-id',
+          UPLOAD_URL_TTL_SECONDS: '240',
+          PUBLIC_MEDIA_REDIRECT_TTL_SECONDS: '60',
+        },
+        {
+          dynamoDocClient: db,
+          jwtVerifier: {
+            async verify() {
+              return { sub: 'user-owner', email: 'owner@example.com' };
+            },
+          },
+          now: () => nowMs,
+        },
+      );
+
+      const cases = [
+        {
+          kind: 'image' as const,
+          filename: 'hero.png',
+          contentType: 'image/png',
+          size: 2048,
+          width: 800,
+          height: 600,
+        },
+        {
+          kind: 'audio' as const,
+          filename: 'clip.wav',
+          contentType: 'audio/wav',
+          size: 4096,
+        },
+      ];
+
+      const grants = new Map<'image' | 'audio', { assetId: string }>();
+      for (const tc of cases) {
+        const res = await lambdaHandler(
+          makeHttpApiV2Event({
+            method: 'POST',
+            path: '/api/media/upload-url',
+            headers: {
+              authorization: 'Bearer owner-token',
+              'content-type': 'application/json',
+            },
+            body: JSON.stringify(tc),
+          }),
+        );
+        assert.equal(res.statusCode, 200);
+        const grant = JSON.parse(res.body) as {
+          assetId: string;
+          kind: 'image' | 'audio';
+          uploadUrl: string;
+          method: string;
+          requiredHeaders: Record<string, string>;
+          expiresAt: string;
+        };
+        grants.set(tc.kind, { assetId: grant.assetId });
+
+        assert.equal(grant.kind, tc.kind);
+        assert.equal(grant.method, 'PUT');
+        assert.deepEqual(grant.requiredHeaders, {
+          'Content-Type': tc.contentType,
+          'Content-Length': String(tc.size),
+        });
+        assert.equal(grant.expiresAt, '2026-12-17T18:04:00.000Z');
+
+        const url = new URL(grant.uploadUrl);
+        assert.equal(url.protocol, 'https:');
+        assert.equal(
+          url.hostname,
+          'vs-prod-media-bucket.s3.us-east-1.amazonaws.com',
+        );
+        assert.equal(
+          url.pathname,
+          `/${mediaS3Key('user-owner', tc.kind, grant.assetId)}`,
+        );
+        assert.equal(url.searchParams.get('X-Amz-Algorithm'), 'AWS4-HMAC-SHA256');
+        assert.equal(
+          url.searchParams.get('X-Amz-Content-Sha256'),
+          'UNSIGNED-PAYLOAD',
+        );
+        assert.equal(url.searchParams.get('X-Amz-Expires'), '240');
+        assert.equal(
+          url.searchParams.get('X-Amz-SignedHeaders'),
+          'content-length;host',
+        );
+        const queryKeys = Array.from(url.searchParams.keys(), (k) =>
+          k.toLowerCase(),
+        );
+        assert.equal(
+          queryKeys.some(
+            (k) =>
+              k.startsWith('x-amz-checksum-') ||
+              k.startsWith('x-amz-sdk-checksum-'),
+          ),
+          false,
+        );
+        assert.equal(url.toString().includes('AAAAAA'), false);
+      }
+
+      // Confirm presigned GET keeps default SDK response checksum validation unchanged.
+      const imageAssetId = grants.get('image')!.assetId;
+      await new DynamoStoryStore({
+        tableName: 'vs-prod-table',
+        docClient: db,
+      }).putOwned({
+        story: makeStory({
+          id: 'pub-story-checksum',
+          authorId: 'user-owner',
+          isPublic: true,
+        }),
+        referencedMedia: [`image/${imageAssetId}`],
+        nowIso: new Date(nowMs).toISOString(),
+      });
+      const redirectRes = await lambdaHandler(
+        makeHttpApiV2Event({
+          method: 'GET',
+          path: `/api/public/stories/pub-story-checksum/media/image/${imageAssetId}`,
+        }),
+      );
+      assert.equal(redirectRes.statusCode, 302);
+      const getUrl = new URL(String(redirectRes.headers?.location));
+      assert.equal(getUrl.searchParams.get('x-amz-checksum-mode'), 'ENABLED');
+      assert.equal(getUrl.searchParams.get('X-Amz-Expires'), '60');
+    } finally {
+      for (const [key, value] of previousEnv.entries()) {
+        if (value === undefined) {
+          delete process.env[key];
+        } else {
+          process.env[key] = value;
+        }
+      }
+    }
+  });
 });

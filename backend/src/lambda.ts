@@ -109,7 +109,12 @@ export function createLambdaApp(
       tableName: tableName!,
       bucketName: mediaBucketName ?? requireEnv(env, 'MEDIA_BUCKET_NAME'),
       docClient: docClient!,
-      s3Client: deps.s3Client ?? new S3Client({}),
+      s3Client:
+        deps.s3Client ??
+        new S3Client({
+          // Prevent AWS SDK v3 from binding an empty-body CRC32 checksum to presigned PUT URLs.
+          requestChecksumCalculation: 'WHEN_REQUIRED',
+        }),
       presignUrl: deps.presignUrl,
       now,
     });
