@@ -1,6 +1,6 @@
 /* eslint-disable camelcase */
 
-import { act, cleanup, fireEvent, render } from '@testing-library/react';
+import { act, fireEvent, render } from '@testing-library/react';
 import { Icon } from 'models';
 import React from 'react';
 import { Provider } from 'react-redux';
@@ -124,7 +124,6 @@ beforeEach(() => {
 });
 
 afterEach(() => {
-  cleanup();
   jest.restoreAllMocks();
   jest.useRealTimers();
   if (originalApiUrl === undefined) {

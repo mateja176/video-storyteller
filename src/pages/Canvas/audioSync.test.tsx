@@ -1,6 +1,6 @@
 /* eslint-disable immutable/no-mutation, immutable/no-let */
 
-import { act, cleanup, render } from '@testing-library/react';
+import { act, render } from '@testing-library/react';
 import React from 'react';
 import {
   AudioHandle,
@@ -441,10 +441,6 @@ const AudioProbe: React.FC<{
 };
 
 describe('useStoryAudio', () => {
-  afterEach(() => {
-    cleanup();
-  });
-
   it('applies a deferred seek when the element reports loadedmetadata', () => {
     const track = createMock('track', false);
     render(

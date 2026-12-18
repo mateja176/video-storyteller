@@ -9,7 +9,7 @@ description: "Model-based verification for Canvas StoryMonitor playback timing, 
 
 - **Property**: A cancelled playback run must never move a different story or log a completion, each finished run must log `completeStory` strictly once (only after a real playback advance), a disabled Play or Stop click must not log `play` or `stop`, and after every step the selected action, elapsed time, play/stop button guards, and completion, play, and stop counts must match the independent playback model.
 - **Harm**: Stale timer jumps move the author's timeline cursor onto the wrong action in a different story, leaked elapsed offsets or timer resets corrupt playback timing, and duplicate or false `completeStory` events corrupt playback analytics.
-- **Tool choice**: Model-based testing (MBT) with Jest fake timers (`jest@24.9.0`, `react-scripts@3.4.1`, `@testing-library/react@10.0.2`) driving the real React `StoryMonitor` adapter against an independent TypeScript reference model (`src/pages/Canvas/playbackModel.ts`) that imports zero production timing helpers. No code-level formal verifier checks React hooks, Redux DevTools lifted state, and browser timers directly, and the primary risk is stateful event interleaving across real `useEffect` cleanups and `setTimeout` callbacks.
+- **Tool choice**: Model-based testing (MBT) with Jest fake timers (`jest@29.7.0`, `babel-jest@29.7.0`, `@testing-library/react@10.0.2`) driving the real React `StoryMonitor` adapter against an independent TypeScript reference model (`src/pages/Canvas/playbackModel.ts`) that imports zero production timing helpers. No code-level formal verifier checks React hooks, Redux DevTools lifted state, and browser timers directly, and the primary risk is stateful event interleaving across real `useEffect` cleanups and `setTimeout` callbacks.
 
 ## Coverage Record
 
@@ -47,13 +47,13 @@ If that diff is non-empty, audit every changed branch in `DevTools.tsx`, `playba
 Run the verification suite with one command:
 
 ```bash
-CI=true npx react-scripts test --watchAll=false src/pages/Canvas/playbackModel.test.tsx
+CI=true npm test -- --runInBand src/pages/Canvas/playbackModel.test.tsx
 ```
 
 - **Pinned tool versions** (from `package-lock.json` and `.nvmrc`):
   - `node`: `v24.24.0`
-  - `react-scripts`: `3.4.1`
-  - `jest`: `24.9.0`
+  - `babel-jest`: `29.7.0`
+  - `jest`: `29.7.0`
   - `@testing-library/react`: `10.0.2`
   - `react`: `16.13.1`
   - `typescript`: `3.8.3`

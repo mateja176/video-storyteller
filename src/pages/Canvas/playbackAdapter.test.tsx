@@ -212,8 +212,8 @@ describe('StoryMonitor playback adapter', () => {
     liftedStore.dispatch(ActionCreators.reset());
   });
 
-  afterEach(() => {
-    cleanup();
+  afterEach(async () => {
+    await cleanup();
     jest.clearAllTimers();
     liftedStore.dispatch(ActionCreators.reset());
     jest.useRealTimers();
