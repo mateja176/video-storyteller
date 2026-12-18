@@ -76,7 +76,7 @@ it('reads only valid images in a mixed selection, documents the limit, and lets 
   });
   await chooseImages([secondImage]);
   expect(getByAltText('second.png')).toBeInTheDocument();
-  expect(status).toBeEmpty();
+  expect(status).toBeEmptyDOMElement();
   expect(read).toHaveBeenCalledTimes(2);
 });
 
@@ -115,5 +115,5 @@ it('shows a retryable error on image read failure and accepts a retry', async ()
   });
 
   expect(getByAltText('retry.png')).toBeInTheDocument();
-  expect(getByRole('status')).toBeEmpty();
+  expect(getByRole('status')).toBeEmptyDOMElement();
 });

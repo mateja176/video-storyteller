@@ -99,7 +99,7 @@ beforeEach(() => {
 it('ignores empty drops and rejects invalid audio before requesting an upload URL', () => {
   const { getByText, getByRole } = render(<UploadProbe />);
   fireEvent.click(getByText('Empty drop'));
-  expect(getByRole('status')).toBeEmpty();
+  expect(getByRole('status')).toBeEmptyDOMElement();
   fireEvent.click(getByText('Unsupported'));
   expect(getByRole('status')).toHaveTextContent('unsupported file type');
   expect(getByRole('status')).toHaveTextContent('50 MiB');
@@ -179,7 +179,7 @@ it('uploads valid audio from a mixed selection with progress and allows retry af
   await act(async () => {
     fireEvent.click(choose);
   });
-  expect(getByRole('status')).toBeEmpty();
+  expect(getByRole('status')).toBeEmptyDOMElement();
   expect(mockUploadBinary).toHaveBeenCalledTimes(2);
 
   act(() => {

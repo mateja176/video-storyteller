@@ -97,12 +97,12 @@ const Progress: React.FC<ProgressProps> = ({
       >
         <Box
           height="100%"
-          width={`${displayedPercentage}%`}
           bgcolor={theme.palette.primary.dark}
           style={{
             position: 'absolute',
             top: 0,
             left: 0,
+            width: `${displayedPercentage}%`,
           }}
         />
       </Box>
