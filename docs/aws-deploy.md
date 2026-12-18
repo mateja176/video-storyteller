@@ -73,8 +73,8 @@ verify_aws_target() {
     echo "State and archive paths must match ${expected_state_dir}." >&2
     return 1
   }
-  (umask 077 && mkdir -p "$DEPLOY_STATE_DIR" "$RELEASE_ARCHIVE_DIR")
-  chmod 700 "$DEPLOY_STATE_DIR" "$RELEASE_ARCHIVE_DIR"
+  (umask 077 && mkdir -p "$DEPLOY_STATE_DIR" "$RELEASE_ARCHIVE_DIR") || return 1
+  chmod 700 "$DEPLOY_STATE_DIR" "$RELEASE_ARCHIVE_DIR" || return 1
   local caller_account
   caller_account=$(aws sts get-caller-identity --region "$REGION" --query Account --output text) || {
     echo "Failed to resolve AWS caller identity in ${REGION}." >&2
@@ -116,8 +116,8 @@ create_oauth_secret() {
     }
     local client_id client_secret secret_file arn
 
-    IFS= read -r -p "Client ID for ${name}: " client_id
-    IFS= read -rs -p "Client secret for ${name}: " client_secret
+    IFS= read -r -p "Client ID for ${name}: " client_id || exit 1
+    IFS= read -rs -p "Client secret for ${name}: " client_secret || exit 1
     printf '\n' >&2
 
     [[ -n "$client_id" && -n "$client_secret" ]] || {
@@ -125,11 +125,11 @@ create_oauth_secret() {
       exit 1
     }
 
-    secret_file=$(mktemp "${DEPLOY_STATE_DIR}/secret.XXXXXX")
+    secret_file=$(mktemp "${DEPLOY_STATE_DIR}/secret.XXXXXX") || exit 1
     trap 'rm -f -- "$secret_file"' EXIT
 
     printf '%s\n%s' "$client_id" "$client_secret" \
-      | jq -Rs 'split("\n") | {clientId: .[0], clientSecret: .[1]}' > "$secret_file"
+      | jq -Rs 'split("\n") | {clientId: .[0], clientSecret: .[1]}' > "$secret_file" || exit 1
 
     arn=$(aws secretsmanager create-secret \
       --region "$REGION" \
@@ -137,7 +137,7 @@ create_oauth_secret() {
       --description "$description" \
       --secret-string "file://${secret_file}" \
       --query ARN \
-      --output text)
+      --output text) || exit 1
 
     printf '%s\n' "$arn"
   )
@@ -145,15 +145,21 @@ create_oauth_secret() {
 
 verify_secret_arn() {
   local label="$1" arn="${2:-}"
-  local pattern="^arn:aws[a-z-]*:secretsmanager:${REGION}:${ACCOUNT_ID}:secret:.+-[A-Za-z0-9]{6}$"
+  local name
+  case "$label" in
+    GOOGLE_SECRET_ARN) name=google-oauth ;;
+    ICONFINDER_SECRET_ARN) name=iconfinder ;;
+    *) return 1 ;;
+  esac
+  local pattern="^arn:aws[a-z-]*:secretsmanager:${REGION}:${ACCOUNT_ID}:secret:video-storyteller/${STAGE}/${name}-[A-Za-z0-9]{6}$"
   [[ "$arn" =~ $pattern ]] || {
-    echo "${label} must be a complete Secrets Manager ARN in ${ACCOUNT_ID}/${REGION}." >&2
+    echo "${label} must identify video-storyteller/${STAGE}/${name} in ${ACCOUNT_ID}/${REGION}." >&2
     return 1
   }
 }
 ```
 
-Create both secrets in `$REGION` and validate their complete ARNs (including the 6-character suffix required by `Secret.fromSecretCompleteArn`):
+Use the exact secret names below. The deployment guard checks the account, region, stage, provider and six-character ARN suffix. If a secret already exists, retrieve its complete ARN instead of recreating it.
 
 ```bash
 verify_aws_target \
@@ -187,9 +193,9 @@ deploy_stack() {
   (
     set -euo pipefail
     umask 077
-    verify_aws_target
-    verify_secret_arn GOOGLE_SECRET_ARN "$GOOGLE_SECRET_ARN"
-    verify_secret_arn ICONFINDER_SECRET_ARN "$ICONFINDER_SECRET_ARN"
+    verify_aws_target || exit 1
+    verify_secret_arn GOOGLE_SECRET_ARN "$GOOGLE_SECRET_ARN" || exit 1
+    verify_secret_arn ICONFINDER_SECRET_ARN "$ICONFINDER_SECRET_ARN" || exit 1
 
     local context_args=(
       -c "stage=${STAGE}"
@@ -200,7 +206,7 @@ deploy_stack() {
       context_args+=(-c "cognitoDomainPrefix=${COGNITO_DOMAIN_PREFIX}")
     fi
 
-    (cd infra && npx cdk synth "$STACK" "${context_args[@]}" >/dev/null)
+    (cd infra && npx cdk synth "$STACK" "${context_args[@]}" >/dev/null) || exit 1
     (cd infra && npx cdk deploy "$STACK" "${context_args[@]}" --outputs-file "$OUTPUTS_FILE")
   )
 }
@@ -291,26 +297,26 @@ publish_frontend_dir() {
       echo "Build directory must contain index.html and static/: ${source_dir}" >&2
       exit 1
     }
-    verify_aws_target
-    load_stack_outputs
+    verify_aws_target || exit 1
+    load_stack_outputs || exit 1
 
     # 1. Immutable hashed assets (keep prior versions; no --delete)
     aws s3 sync "${source_dir}/static" "s3://${FRONTEND_BUCKET}/static" \
       --region "$REGION" \
-      --cache-control "public, max-age=31536000, immutable"
+      --cache-control "public, max-age=31536000, immutable" || exit 1
 
     # 2. Root files except index.html (no --delete)
     aws s3 sync "$source_dir" "s3://${FRONTEND_BUCKET}" \
       --region "$REGION" \
       --exclude "static/*" \
       --exclude "index.html" \
-      --cache-control "no-cache"
+      --cache-control "no-cache" || exit 1
 
     # 3. Publish index.html last so viewers never load references to unuploaded assets
     aws s3 cp "${source_dir}/index.html" "s3://${FRONTEND_BUCKET}/index.html" \
       --region "$REGION" \
       --cache-control "no-cache" \
-      --content-type "text/html; charset=utf-8"
+      --content-type "text/html; charset=utf-8" || exit 1
 
     # 4. Invalidate non-hashed entrypoints (add "/service-worker.js" only if upgrading from a legacy build that shipped one)
     aws cloudfront create-invalidation \
