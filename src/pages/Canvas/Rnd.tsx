@@ -2,9 +2,10 @@
 
 import rndDragPreview from 'assets/img/rnd-drag-preview.png';
 import { SimpleAction } from 'models';
-import { Resizable, ResizableProps } from 're-resizable';
+import { Resizable, ResizeDirection, ResizableProps } from 're-resizable';
 import React from 'react';
 import { DragPreviewImage, DragSourceHookSpec, useDrag } from 'react-dnd-cjs';
+import { computeResizedBounds, ResizeDelta } from './resize';
 import { UpdateAction } from './store';
 
 export type DragSourceSpec = DragSourceHookSpec<
@@ -16,6 +17,23 @@ export type DragSourceSpec = DragSourceHookSpec<
 const initialClientCoords: Pick<React.MouseEvent, 'clientX' | 'clientY'> = {
   clientX: 0,
   clientY: 0,
+};
+
+const initialDeltaSize: ResizeDelta = {
+  width: 0,
+  height: 0,
+};
+
+interface ResizeState {
+  isResizing: boolean;
+  direction: ResizeDirection | null;
+  delta: ResizeDelta;
+}
+
+const initialResizeState: ResizeState = {
+  isResizing: false,
+  direction: null,
+  delta: initialDeltaSize,
 };
 
 const resizeDisabler: ResizableProps['enable'] = {
@@ -61,15 +79,24 @@ const Rnd: React.FC<RndProps> = ({
   children,
   ...props
 }) => {
-  const [resizing, setResizing] = React.useState(false);
+  const [resizeState, setResizeState] = React.useState<ResizeState>(
+    initialResizeState,
+  );
 
-  const [, dragRef, previewRef] = useDrag({
+  const [, dragRef, previewRef] = useDrag<SimpleAction, UpdateAction, void>({
     item: {
       type: 'updateMove',
     },
     begin,
-    end,
-    canDrag: canDrag && !resizing,
+    end: (item, monitor) => {
+      setStartClientCoords(initialClientCoords);
+      setDeltaClientCoords(initialClientCoords);
+
+      if (end) {
+        end(item, monitor);
+      }
+    },
+    canDrag: canDrag && !resizeState.isResizing,
   });
 
   const [startClientCoords, setStartClientCoords] = React.useState(
@@ -79,37 +106,52 @@ const Rnd: React.FC<RndProps> = ({
     initialClientCoords,
   );
 
-  const left = style.left + deltaClientCoords.clientX / scale;
-  const top = style.top + deltaClientCoords.clientY / scale;
-
-  const [deltaSize, setDeltaSize] = React.useState({ width: 0, height: 0 });
-
   const widthWithDefault = width || 0;
   const heightWithDefault = height || 0;
-  const widthWithDelta = widthWithDefault + deltaSize.width;
-  const heightWithDelta = heightWithDefault + deltaSize.height;
+  const resizedBounds = computeResizedBounds(
+    {
+      left: style.left,
+      top: style.top,
+      width: widthWithDefault,
+      height: heightWithDefault,
+    },
+    resizeState.direction,
+    resizeState.delta,
+  );
+
+  const left = resizedBounds.left + deltaClientCoords.clientX / scale;
+  const top = resizedBounds.top + deltaClientCoords.clientY / scale;
 
   return (
     <>
       <DragPreviewImage connect={previewRef} src={rndDragPreview} />
       <div
         ref={dragRef}
+        data-canvas-block="true"
         {...props}
         style={{
           ...style,
           top,
           left,
           ...(width && height
-            ? { width: widthWithDelta, height: heightWithDelta }
+            ? { width: resizedBounds.width, height: resizedBounds.height }
             : {}),
         }}
         onDragStart={({ clientX, clientY }) => {
+          if (resizeState.isResizing) {
+            return;
+          }
+
           setStartClientCoords({
             clientX,
             clientY,
           });
         }}
         onDrag={({ clientX, clientY }) => {
+          if (resizeState.isResizing) {
+            return;
+          }
+
           setDeltaClientCoords({
             clientX: clientX - startClientCoords.clientX,
             clientY: clientY - startClientCoords.clientY,
@@ -130,16 +172,30 @@ const Rnd: React.FC<RndProps> = ({
                 }
               : undefined
           }
-          onResizeStart={(...args) => {
-            setResizing(true);
+          onResizeStart={(e, dir, elementRef) => {
+            const shouldStart = onResizeStart(e, dir, elementRef);
 
-            onResizeStart(...args);
+            if (shouldStart === false) {
+              return false;
+            }
+
+            setResizeState({
+              isResizing: true,
+              direction: dir,
+              delta: initialDeltaSize,
+            });
+
+            return shouldStart;
           }}
-          onResize={(_e, _dir, _elementRef, delta) => {
-            setDeltaSize(delta);
+          onResize={(_e, dir, _elementRef, delta) => {
+            setResizeState({
+              isResizing: true,
+              direction: dir,
+              delta,
+            });
           }}
           onResizeStop={(...args) => {
-            setResizing(true);
+            setResizeState(initialResizeState);
 
             onResizeStop(...args);
           }}

@@ -443,13 +443,174 @@ async function storyFlow(
     await storyLink(first).click();
     await page.waitForURL(firstUrl);
 
-    await dragUploadedImageToCanvas({ x: 460, y: 260 });
+    const placedImage = await dragUploadedImageToCanvas({ x: 460, y: 260 });
+    const before = await placedImage.boundingBox();
+    await page.mouse.move(before.x + 1, before.y + 1);
+    await page.mouse.down();
+    await page.mouse.move(before.x - 23, before.y - 23, { steps: 6 });
+    const preview = await placedImage.boundingBox();
+    if (
+      preview.width <= before.width ||
+      Math.abs(preview.x + preview.width - before.x - before.width) > 1 ||
+      Math.abs(preview.y + preview.height - before.y - before.height) > 1
+    ) {
+      throw new Error(
+        'Top-left resize preview moved the opposite corner: ' +
+          JSON.stringify({ before, preview }),
+      );
+    }
+    await page.mouse.up();
+    const resized = await placedImage.boundingBox();
+    if (
+      resized.width <= before.width ||
+      Math.abs(resized.x + resized.width - before.x - before.width) > 1 ||
+      Math.abs(resized.y + resized.height - before.y - before.height) > 1 ||
+      Math.abs(resized.width - preview.width) > 1 ||
+      Math.abs(resized.height - preview.height) > 1
+    ) {
+      throw new Error(
+        'Top-left resize moved the opposite corner: ' +
+          JSON.stringify({ before, preview, resized }),
+      );
+    }
+    await placedImage.dragTo(page.locator('.canvas-wrapper > div').first(), {
+      targetPosition: { x: 260, y: 200 },
+    });
+    const moved = await placedImage.boundingBox();
+    if (Math.abs(moved.x - resized.x) < 10 || moved.width !== resized.width) {
+      throw new Error(
+        'Dragging after resize failed: ' + JSON.stringify({ resized, moved }),
+      );
+    }
     await saveCurrentStory();
     await page.reload();
-    await waitForDecodedImage(
-      page,
-      page.locator('.canvas-wrapper img[alt="scene.png"]'),
+    const reloadedImage = page.locator('.canvas-wrapper img[alt="scene.png"]');
+    await waitForDecodedImage(page, reloadedImage);
+    const reloaded = await reloadedImage.boundingBox();
+    if (
+      Math.abs(reloaded.x - moved.x) > 1 ||
+      Math.abs(reloaded.y - moved.y) > 1 ||
+      Math.abs(reloaded.width - moved.width) > 1 ||
+      Math.abs(reloaded.height - moved.height) > 1
+    ) {
+      throw new Error(
+        'Reload did not preserve resized/dragged image geometry: ' +
+          JSON.stringify({ moved, reloaded }),
+      );
+    }
+
+    // Verify top-left resize and drag at non-1 canvas zoom.
+    await page.mouse.move(
+      reloaded.x + reloaded.width / 2,
+      reloaded.y + reloaded.height / 2,
     );
+    await page.mouse.wheel(0, -100);
+    await page.mouse.wheel(0, -100);
+    await page.locator('.actions-timeline input[name="scale"]').first().waitFor();
+    await page.waitForFunction(
+      () => window.panzoom && window.panzoom.getTransform().scale > 1.4,
+    );
+    await page.evaluate(
+      () =>
+        new Promise((resolve) =>
+          requestAnimationFrame(() => requestAnimationFrame(resolve)),
+        ),
+    );
+
+    const beforeZoomResize = await reloadedImage.boundingBox();
+    if (beforeZoomResize.width <= reloaded.width * 1.4) {
+      throw new Error(
+        'Canvas zoom did not scale image before zoomed resize: ' +
+          JSON.stringify({ reloaded, beforeZoomResize }),
+      );
+    }
+    await page.mouse.move(beforeZoomResize.x + 1, beforeZoomResize.y + 1);
+    await page.mouse.down();
+    await page.mouse.move(beforeZoomResize.x - 24, beforeZoomResize.y - 24, {
+      steps: 6,
+    });
+    const zoomPreview = await reloadedImage.boundingBox();
+    if (
+      zoomPreview.width <= beforeZoomResize.width + 10 ||
+      Math.abs(
+        zoomPreview.x +
+          zoomPreview.width -
+          beforeZoomResize.x -
+          beforeZoomResize.width,
+      ) > 2 ||
+      Math.abs(
+        zoomPreview.y +
+          zoomPreview.height -
+          beforeZoomResize.y -
+          beforeZoomResize.height,
+      ) > 2
+    ) {
+      throw new Error(
+        'Zoomed top-left resize preview moved the opposite corner: ' +
+          JSON.stringify({ beforeZoomResize, zoomPreview }),
+      );
+    }
+    await page.mouse.up();
+    const afterZoomResize = await reloadedImage.boundingBox();
+    if (
+      afterZoomResize.width <= beforeZoomResize.width + 10 ||
+      Math.abs(
+        afterZoomResize.x +
+          afterZoomResize.width -
+          beforeZoomResize.x -
+          beforeZoomResize.width,
+      ) > 2 ||
+      Math.abs(
+        afterZoomResize.y +
+          afterZoomResize.height -
+          beforeZoomResize.y -
+          beforeZoomResize.height,
+      ) > 2 ||
+      Math.abs(afterZoomResize.width - zoomPreview.width) > 2 ||
+      Math.abs(afterZoomResize.height - zoomPreview.height) > 2
+    ) {
+      throw new Error(
+        'Zoomed top-left resize moved the opposite corner: ' +
+          JSON.stringify({ beforeZoomResize, zoomPreview, afterZoomResize }),
+      );
+    }
+    await reloadedImage.dragTo(page.locator('.canvas-wrapper > div').first(), {
+      targetPosition: { x: 560, y: 120 },
+    });
+    const zoomMoved = await reloadedImage.boundingBox();
+    if (
+      Math.abs(zoomMoved.x - afterZoomResize.x) < 10 ||
+      Math.abs(zoomMoved.width - afterZoomResize.width) > 1
+    ) {
+      throw new Error(
+        'Dragging after zoomed resize failed: ' +
+          JSON.stringify({ afterZoomResize, zoomMoved }),
+      );
+    }
+    await saveCurrentStory();
+    await page.reload();
+    await waitForDecodedImage(page, reloadedImage);
+    await page.waitForFunction(
+      () => window.panzoom && window.panzoom.getTransform().scale > 1.4,
+    );
+    await page.evaluate(
+      () =>
+        new Promise((resolve) =>
+          requestAnimationFrame(() => requestAnimationFrame(resolve)),
+        ),
+    );
+    const afterZoomReload = await reloadedImage.boundingBox();
+    if (
+      Math.abs(afterZoomReload.x - zoomMoved.x) > 2 ||
+      Math.abs(afterZoomReload.y - zoomMoved.y) > 2 ||
+      Math.abs(afterZoomReload.width - zoomMoved.width) > 2 ||
+      Math.abs(afterZoomReload.height - zoomMoved.height) > 2
+    ) {
+      throw new Error(
+        'Reload did not preserve zoomed resized/dragged image geometry: ' +
+          JSON.stringify({ zoomMoved, afterZoomReload }),
+      );
+    }
 
     const savedStoryCheck = await page.evaluate(
       async ({ apiBase, storyId, token }) => {

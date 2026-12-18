@@ -148,6 +148,7 @@ import {
 } from './CanvasContext';
 import Timeline, { miniDrawerWidth } from './DevTools';
 import OptionWithPopover from './OptionWithPopover';
+import { computeResizedBounds } from './resize';
 import Rnd from './Rnd';
 import {
   openShareDestination,
@@ -246,9 +247,11 @@ const RightDrawer: React.FC<
   <Paper
     style={{
       position: 'absolute',
+      top: 0,
       right: 0,
       transition: 'all 500ms ease-in-out',
       width: open ? width : 0,
+      overflow: 'hidden',
       whiteSpace: 'nowrap',
       zIndex: 1,
       height,
@@ -513,6 +516,9 @@ const Canvas: React.FC<CanvasProps> = ({
         minZoom: 0.1,
         enableTextSelection: true,
         zoomDoubleClickSpeed: 1,
+        beforeMouseDown: (e) =>
+          e.target instanceof Element &&
+          Boolean(e.target.closest('[data-canvas-block="true"]')),
         onDoubleClick: (e) => {
           e.preventDefault();
           return false;
@@ -536,7 +542,7 @@ const Canvas: React.FC<CanvasProps> = ({
     };
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const [disableDragging, setDisableDragging] = React.useState(false);
+  const [hoveredEditorId, setHoveredEditorId] = React.useState('');
 
   const pause = () => {
     if (panzoomInstance && !panzoomInstance.isPaused()) {
@@ -548,21 +554,21 @@ const Canvas: React.FC<CanvasProps> = ({
       panzoomInstance &&
       panzoomInstance.isPaused() &&
       !focusedEditorId &&
-      !disableDragging
+      !hoveredEditorId
     ) {
       panzoomInstance.resume();
     }
   };
 
   React.useEffect(() => {
-    if (disableDragging) {
+    if (hoveredEditorId) {
       pause();
     }
-  }, [disableDragging]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [hoveredEditorId]); // eslint-disable-line react-hooks/exhaustive-deps
 
   React.useEffect(() => {
     resume();
-  }, [focusedEditorId, disableDragging]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [focusedEditorId, hoveredEditorId]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const [actionsTimelineOpen, setActionsTimelineOpen] = React.useState(
     !!currentStory,
@@ -572,7 +578,8 @@ const Canvas: React.FC<CanvasProps> = ({
     'initial' | 'none' | 'images' | 'text blocks' | 'audio'
   >('initial');
   const rightDrawerHeightExpression = `100vh - ${
-    2 + // * 2px less presumably because of the paper's shadow
+    progressHeight +
+    1 +
     (theatricalMode ? 0 : headerAndControlsHeight) +
     (actionsTimelineOpen ? actionsTimelineHeight : 0)
   }px`;
@@ -1529,13 +1536,16 @@ const Canvas: React.FC<CanvasProps> = ({
                         ? `left ${transitionDuration}ms ease-in-out, top ${transitionDuration}ms ease-in-out`
                         : 'none',
                       position: 'absolute',
-                      left, // TODO add support for position changing resizing
-                      top, // TODO example at https://bokuweb.github.io/react-rnd/stories
+                      left,
+                      top,
                       width,
                       height,
                       cursor: 'grab',
                     }}
-                    begin={pause}
+                    begin={() => {
+                      handleZoom.flush();
+                      pause();
+                    }}
                     end={(_, monitor) => {
                       const difference = monitor.getDifferenceFromInitialOffset();
 
@@ -1557,26 +1567,34 @@ const Canvas: React.FC<CanvasProps> = ({
 
                       resume();
                     }}
-                    canDrag={focusedEditorId !== id && !disableDragging}
+                    canDrag={focusedEditorId !== id && hoveredEditorId !== id}
                     onMouseDown={() => {
                       if (deleteModeOn) {
                         deleteBlockState({ payload: { id } });
                         setDeleteModeOn(false);
                       }
                     }}
-                    onResizeStart={pause}
-                    onResizeStop={(_e, _dir, _elementRef, delta) => {
+                    onResizeStart={() => {
+                      handleZoom.flush();
+                      pause();
+                    }}
+                    onResizeStop={(_e, dir, _elementRef, delta) => {
                       resume();
 
-                      updateResize({
-                        payload: {
-                          id: blockState.payload.id,
-                          left,
-                          top,
-                          width: width + delta.width,
-                          height: height + delta.height,
-                        },
-                      });
+                      if (delta.width || delta.height) {
+                        const resizedBounds = computeResizedBounds(
+                          { left, top, width, height },
+                          dir,
+                          delta,
+                        );
+
+                        updateResize({
+                          payload: {
+                            id: blockState.payload.id,
+                            ...resizedBounds,
+                          },
+                        });
+                      }
                     }}
                     lockAspectRatio={blockState.type === 'image'}
                     enableResizing={blockState.type !== 'text'}
@@ -1628,10 +1646,12 @@ const Canvas: React.FC<CanvasProps> = ({
                                 }
                               }}
                               onMouseEnter={() => {
-                                setDisableDragging(true);
+                                setHoveredEditorId(id);
                               }}
                               onMouseLeave={() => {
-                                setDisableDragging(false);
+                                setHoveredEditorId((current) =>
+                                  current === id ? '' : current,
+                                );
                               }}
                               cursor={deleteModeOn ? 'not-allowed' : 'text'}
                             />
@@ -1673,7 +1693,7 @@ const Canvas: React.FC<CanvasProps> = ({
               rightDrawerOccupant !== 'none' &&
               rightDrawerOccupant !== 'initial'
             }
-            height={`calc(${rightDrawerHeightExpression})`}
+            height="100%"
           >
             <Box className={workspaceClassName.rightDrawer} height="100%">
               {/* eslint-disable-next-line consistent-return */}
