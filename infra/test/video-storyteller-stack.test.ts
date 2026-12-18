@@ -1,13 +1,18 @@
 import * as assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import * as fs from 'node:fs';
+import * as nodeModule from 'node:module';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import { describe, it } from 'node:test';
+import { pathToFileURL } from 'node:url';
 import * as vm from 'node:vm';
 import * as cdk from 'aws-cdk-lib';
 import { Match, Template } from 'aws-cdk-lib/assertions';
 import * as lambda from 'aws-cdk-lib/aws-lambda';
+import * as esbuild from 'esbuild';
 import {
+  validateCognitoDomainPrefix,
   VideoStorytellerStack,
   VideoStorytellerStackProps,
 } from '../lib/video-storyteller-stack';
@@ -123,7 +128,6 @@ function auditAllIamPolicies(
     's3:GetObject',
     's3:PutObject',
     's3:DeleteObject',
-    's3:HeadObject',
   ]);
   const allowedSecretsActions = new Set(['secretsmanager:GetSecretValue']);
 
@@ -160,6 +164,11 @@ function auditAllIamPolicies(
           action,
           's3:ListBucket',
           `IAM policy ${policyId} must not grant s3:ListBucket`,
+        );
+        assert.notEqual(
+          action,
+          's3:HeadObject',
+          `IAM policy ${policyId} must not grant invalid action s3:HeadObject`,
         );
         assert.ok(
           !action.endsWith(':*') && action !== '*',
@@ -815,4 +824,415 @@ describe('VideoStorytellerStack security, architecture, and IAM invariants', () 
       fs.rmSync(tmpDir, { recursive: true, force: true });
     }
   });
+
+  it('scopes default Cognito domain prefix to account for both unresolved and resolved accounts, and supports validated overrides', () => {
+    const devDomainId = findLogicalIdByPathPrefix(
+      dev.json,
+      'AWS::Cognito::UserPoolDomain',
+      'UserPoolHostedUiDomain',
+    );
+    const devDomain = getResources(dev.json)[devDomainId].Properties?.Domain as {
+      'Fn::Join'?: [string, unknown[]];
+    };
+    assert.ok(
+      Array.isArray(devDomain?.['Fn::Join']),
+      'Offline synth with unresolved account must use Fn::Join with AWS::AccountId',
+    );
+    assert.equal(devDomain['Fn::Join'][0], '');
+    const devParts = devDomain['Fn::Join'][1];
+    assert.equal(devParts.length, 3);
+    assert.equal(devParts[0], 'video-storyteller-dev-');
+    assert.deepEqual(devParts[1], { Ref: 'AWS::AccountId' });
+    assert.match(String(devParts[2]), /^-[0-9a-f]{8}$/);
+    const renderedUnresolvedDev = `${devParts[0]}123456789012${devParts[2]}`;
+    assert.equal(
+      validateCognitoDomainPrefix(renderedUnresolvedDev),
+      renderedUnresolvedDev,
+    );
+
+    const prodDomainId = findLogicalIdByPathPrefix(
+      prod.json,
+      'AWS::Cognito::UserPoolDomain',
+      'UserPoolHostedUiDomain',
+    );
+    const prodDomain = getResources(prod.json)[prodDomainId].Properties
+      ?.Domain as {
+      'Fn::Join'?: [string, unknown[]];
+    };
+    assert.ok(Array.isArray(prodDomain?.['Fn::Join']));
+    assert.equal(prodDomain['Fn::Join'][1][0], 'video-storyteller-prod-');
+    assert.deepEqual(prodDomain['Fn::Join'][1][1], { Ref: 'AWS::AccountId' });
+    assert.match(String(prodDomain['Fn::Join'][1][2]), /^-[0-9a-f]{8}$/);
+
+    // Resolved accounts produce concrete valid prefixes that differ across accounts and stages
+    const resolvedAcctA = synthStack({
+      stage: 'prod',
+      env: { account: '111122223333', region: 'us-east-1' },
+    });
+    const resolvedAcctB = synthStack({
+      stage: 'prod',
+      env: { account: '444455556666', region: 'us-east-1' },
+    });
+    const resolvedDevA = synthStack({
+      stage: 'dev',
+      env: { account: '111122223333', region: 'us-east-1' },
+    });
+
+    const getDomainProp = (json: Record<string, unknown>): unknown => {
+      const id = findLogicalIdByPathPrefix(
+        json,
+        'AWS::Cognito::UserPoolDomain',
+        'UserPoolHostedUiDomain',
+      );
+      return getResources(json)[id].Properties?.Domain;
+    };
+
+    const domainA = getDomainProp(resolvedAcctA.json);
+    const domainB = getDomainProp(resolvedAcctB.json);
+    const domainDevA = getDomainProp(resolvedDevA.json);
+    assert.equal(typeof domainA, 'string');
+    assert.equal(typeof domainB, 'string');
+    assert.equal(typeof domainDevA, 'string');
+    assert.match(
+      domainA as string,
+      /^video-storyteller-prod-111122223333-[0-9a-f]{8}$/,
+    );
+    assert.match(
+      domainB as string,
+      /^video-storyteller-prod-444455556666-[0-9a-f]{8}$/,
+    );
+    assert.match(
+      domainDevA as string,
+      /^video-storyteller-dev-111122223333-[0-9a-f]{8}$/,
+    );
+    assert.notEqual(domainA, domainB);
+    assert.notEqual(domainA, domainDevA);
+    assert.equal(validateCognitoDomainPrefix(domainA as string), domainA);
+
+    // Explicit override replaces the default prefix and works at boundary lengths (1 and 63)
+    const customOverride = synthStack({
+      stage: 'prod',
+      cognitoDomainPrefix: 'custom-storyteller-2026',
+    });
+    assert.equal(
+      getDomainProp(customOverride.json),
+      'custom-storyteller-2026',
+    );
+    customOverride.template.hasOutput('CognitoDomainUrl', {
+      Value: Match.anyValue(),
+    });
+    assert.equal(validateCognitoDomainPrefix('a'), 'a');
+    const maxLenPrefix = `a${'b'.repeat(61)}c`;
+    assert.equal(validateCognitoDomainPrefix(maxLenPrefix), maxLenPrefix);
+
+    // Invalid overrides fail at synth time
+    const invalidPrefixes = [
+      '',
+      '   ',
+      'UpperCase',
+      '-leading-hyphen',
+      'trailing-hyphen-',
+      'has_underscore',
+      'has.dot',
+      'has space',
+      'a'.repeat(64),
+      'my-aws-storyteller',
+      'my-amazon-storyteller',
+      'my-cognito-storyteller',
+    ];
+    for (const invalid of invalidPrefixes) {
+      assert.throws(
+        () =>
+          synthStack({
+            stage: 'prod',
+            cognitoDomainPrefix: invalid,
+          }),
+        /cognitoDomainPrefix/i,
+        `Expected invalid cognitoDomainPrefix "${invalid}" to throw`,
+      );
+    }
+  });
+
+  it('bundles locked AWS SDK clients and presigner into the real backend Lambda asset and loads with no runtime AWS SDK', () => {
+    const repoRoot = path.resolve(__dirname, '..', '..', '..');
+    const backendLock = JSON.parse(
+      fs.readFileSync(path.join(repoRoot, 'backend', 'package-lock.json'), 'utf8'),
+    ) as { packages: Record<string, { version?: string }> };
+    const lockedS3Version =
+      backendLock.packages['node_modules/@aws-sdk/client-s3']?.version;
+    assert.ok(lockedS3Version, 'backend/package-lock.json must lock @aws-sdk/client-s3');
+
+    const synthOutDir = fs.mkdtempSync(path.join(os.tmpdir(), 'vs-cdk-real-bundle-'));
+    const isolatedRunDir = fs.mkdtempSync(path.join(os.tmpdir(), 'vs-cdk-isolated-run-'));
+    try {
+      const app = new cdk.App({ outdir: synthOutDir });
+      new VideoStorytellerStack(app, 'VideoStorytellerRealBundleTest', {
+        stage: 'prod',
+        env: { account: '111122223333', region: 'us-east-1' },
+      });
+      app.synth();
+
+      const assetBundlePath = findSynthesizedLambdaBundle(synthOutDir);
+      const bundleCode = fs.readFileSync(assetBundlePath, 'utf8');
+      assertZeroExternalNonBuiltinImports(
+        assetBundlePath,
+        bundleCode,
+        'default in-process esbuild bundle',
+      );
+      assert.ok(
+        bundleCode.includes(lockedS3Version),
+        `Bundled index.mjs should embed locked AWS SDK version ${lockedS3Version}`,
+      );
+
+      // Copy ONLY index.mjs to an isolated directory with zero node_modules and execute in fresh Node
+      const isolatedBundlePath = path.join(isolatedRunDir, 'index.mjs');
+      fs.copyFileSync(assetBundlePath, isolatedBundlePath);
+
+      const probeScript = [
+        `const mod = await import(${JSON.stringify(pathToFileURL(isolatedBundlePath).href)});`,
+        'if (typeof mod.handler !== "function" || typeof mod.createLambdaApp !== "function" || typeof mod.createLambdaHandler !== "function") {',
+        '  throw new Error("Missing expected Lambda exports");',
+        '}',
+        'const env = {',
+        '  TABLE_NAME: "test-table",',
+        '  MEDIA_BUCKET_NAME: "test-media-bucket",',
+        '  COGNITO_USER_POOL_ID: "us-east-1_TestPool",',
+        '  COGNITO_CLIENT_ID: "test-client-id",',
+        '  ICONFINDER_SECRET_ARN: "arn:aws:secretsmanager:us-east-1:111122223333:secret:test-123456",',
+        '  ALLOWED_ORIGINS: "https://d111111abcdef8.cloudfront.net",',
+        '  PUBLIC_API_ORIGIN: "https://d111111abcdef8.cloudfront.net",',
+        '  AWS_REGION: "us-east-1",',
+        '  AWS_ACCESS_KEY_ID: "AKIAIOSFODNN7EXAMPLE",',
+        '  AWS_SECRET_ACCESS_KEY: "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY",',
+        '};',
+        'const handler = mod.createLambdaHandler(env);',
+        'const unauthRes = await handler({',
+        '  version: "2.0",',
+        '  routeKey: "GET /api/me",',
+        '  rawPath: "/api/me",',
+        '  rawQueryString: "",',
+        '  headers: { host: "d111111abcdef8.cloudfront.net" },',
+        '  requestContext: {',
+        '    accountId: "111122223333",',
+        '    apiId: "api",',
+        '    domainName: "d111111abcdef8.cloudfront.net",',
+        '    domainPrefix: "d111111abcdef8",',
+        '    http: { method: "GET", path: "/api/me", protocol: "HTTP/1.1", sourceIp: "127.0.0.1", userAgent: "probe" },',
+        '    requestId: "req-1",',
+        '    routeKey: "GET /api/me",',
+        '    stage: "$default",',
+        '    time: "01/Jan/2026:00:00:00 +0000",',
+        '    timeEpoch: 1767225600000,',
+        '  },',
+        '  isBase64Encoded: false,',
+        '}, {});',
+        'if (unauthRes.statusCode !== 401) {',
+        '  throw new Error(`Expected 401 for unauth /api/me, got ${unauthRes.statusCode}`);',
+        '}',
+        'const app = mod.createLambdaApp(env, {',
+        '  authVerifier: { verifyIdToken: async () => ({ uid: "user-1", email: "u@example.com", displayName: "U", phoneNumber: "", photoURL: "" }) },',
+        '  dynamoDocClient: { send: async () => ({}) },',
+        '});',
+        'const uploadRes = await app.request("https://d111111abcdef8.cloudfront.net/api/media/upload-url", {',
+        '  method: "POST",',
+        '  headers: { authorization: "Bearer dummy", "content-type": "application/json" },',
+        '  body: JSON.stringify({ kind: "image", filename: "probe.png", contentType: "image/png", size: 1234, width: 100, height: 100 }),',
+        '});',
+        'if (uploadRes.status !== 200) {',
+        '  throw new Error(`Expected 200 from upload-url, got ${uploadRes.status}: ${await uploadRes.text()}`);',
+        '}',
+        'const payload = await uploadRes.json();',
+        'if (typeof payload.uploadUrl !== "string" || !payload.uploadUrl.includes("X-Amz-Signature=")) {',
+        '  throw new Error(`Expected SigV4 presigned URL, got ${JSON.stringify(payload)}`);',
+        '}',
+        'console.log(JSON.stringify({ unauthStatus: unauthRes.statusCode, presignedHost: new URL(payload.uploadUrl).host }));',
+      ].join('\n');
+
+      const stdout = execFileSync(
+        process.execPath,
+        ['--input-type=module', '-e', probeScript],
+        {
+          cwd: isolatedRunDir,
+          env: {
+            PATH: process.env.PATH ?? '',
+            NODE_PATH: '',
+            AWS_REGION: 'us-east-1',
+            AWS_ACCESS_KEY_ID: 'AKIAIOSFODNN7EXAMPLE',
+            AWS_SECRET_ACCESS_KEY: 'wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY',
+          },
+          encoding: 'utf8',
+        },
+      );
+      const parsed = JSON.parse(stdout.trim()) as {
+        unauthStatus: number;
+        presignedHost: string;
+      };
+      assert.equal(parsed.unauthStatus, 401);
+      assert.equal(parsed.presignedHost, 'test-media-bucket.s3.us-east-1.amazonaws.com');
+    } finally {
+      fs.rmSync(synthOutDir, { recursive: true, force: true });
+      fs.rmSync(isolatedRunDir, { recursive: true, force: true });
+    }
+  });
+
+  it('bundles AWS SDK clients and presigner in the local-esbuild NodejsFunction build path too', () => {
+    const repoRoot = path.resolve(__dirname, '..', '..', '..');
+    const infraEsbuildBin = path.join(repoRoot, 'infra', 'node_modules', '.bin', 'esbuild');
+    const backendNodeModules = path.join(repoRoot, 'backend', 'node_modules');
+    assert.ok(fs.existsSync(infraEsbuildBin), 'infra esbuild binary must exist');
+    assert.ok(fs.existsSync(backendNodeModules), 'backend node_modules must exist');
+
+    const tmpProject = fs.mkdtempSync(path.join(os.tmpdir(), 'vs-cdk-nodejsfn-path-'));
+    const synthOutDir = fs.mkdtempSync(path.join(os.tmpdir(), 'vs-cdk-nodejsfn-out-'));
+    const isolatedRunDir = fs.mkdtempSync(path.join(os.tmpdir(), 'vs-cdk-nodejsfn-run-'));
+    try {
+      fs.mkdirSync(path.join(tmpProject, 'src'), { recursive: true });
+      fs.mkdirSync(path.join(tmpProject, 'node_modules', '.bin'), { recursive: true });
+      fs.symlinkSync(
+        infraEsbuildBin,
+        path.join(tmpProject, 'node_modules', '.bin', 'esbuild'),
+      );
+      for (const entry of fs.readdirSync(backendNodeModules)) {
+        if (entry === '.bin') {
+          continue;
+        }
+        fs.symlinkSync(
+          path.join(backendNodeModules, entry),
+          path.join(tmpProject, 'node_modules', entry),
+        );
+      }
+      fs.writeFileSync(
+        path.join(tmpProject, 'package.json'),
+        JSON.stringify({ name: 'test-nodejsfn-backend', type: 'module' }),
+        'utf8',
+      );
+      fs.writeFileSync(
+        path.join(tmpProject, 'package-lock.json'),
+        JSON.stringify({ name: 'test-nodejsfn-backend', lockfileVersion: 3, packages: {} }),
+        'utf8',
+      );
+      const entryFile = path.join(tmpProject, 'src', 'lambda.ts');
+      fs.writeFileSync(
+        entryFile,
+        [
+          "import { DynamoDBClient } from '@aws-sdk/client-dynamodb';",
+          "import { PutObjectCommand, S3Client } from '@aws-sdk/client-s3';",
+          "import { SecretsManagerClient } from '@aws-sdk/client-secrets-manager';",
+          "import { DynamoDBDocumentClient } from '@aws-sdk/lib-dynamodb';",
+          "import { getSignedUrl } from '@aws-sdk/s3-request-presigner';",
+          '',
+          'export const handler = async () => {',
+          '  const creds = { accessKeyId: "AKIAIOSFODNN7EXAMPLE", secretAccessKey: "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY" };',
+          '  const ddb = DynamoDBDocumentClient.from(new DynamoDBClient({ region: "us-east-1", credentials: creds }));',
+          '  const sm = new SecretsManagerClient({ region: "us-east-1", credentials: creds });',
+          '  const s3 = new S3Client({ region: "us-east-1", credentials: creds });',
+          '  const url = await getSignedUrl(s3, new PutObjectCommand({ Bucket: "b", Key: "media/u/image/a" }), { expiresIn: 60 });',
+          '  return { statusCode: 200, hasClients: Boolean(ddb && sm), url };',
+          '};',
+        ].join('\n'),
+        'utf8',
+      );
+
+      const app = new cdk.App({ outdir: synthOutDir });
+      new VideoStorytellerStack(app, 'VideoStorytellerNodejsFnPathTest', {
+        stage: 'dev',
+        apiEntry: entryFile,
+      });
+      app.synth();
+
+      const assetBundlePath = findSynthesizedLambdaBundle(synthOutDir);
+      const bundleCode = fs.readFileSync(assetBundlePath, 'utf8');
+      assertZeroExternalNonBuiltinImports(
+        assetBundlePath,
+        bundleCode,
+        'NodejsFunction local-esbuild bundle',
+      );
+
+      const isolatedBundlePath = path.join(isolatedRunDir, 'index.mjs');
+      fs.copyFileSync(assetBundlePath, isolatedBundlePath);
+      const stdout = execFileSync(
+        process.execPath,
+        [
+          '--input-type=module',
+          '-e',
+          `const mod = await import(${JSON.stringify(pathToFileURL(isolatedBundlePath).href)}); const out = await mod.handler(); console.log(JSON.stringify(out));`,
+        ],
+        {
+          cwd: isolatedRunDir,
+          env: { PATH: process.env.PATH ?? '', NODE_PATH: '' },
+          encoding: 'utf8',
+        },
+      );
+      const parsed = JSON.parse(stdout.trim()) as {
+        statusCode: number;
+        hasClients: boolean;
+        url: string;
+      };
+      assert.equal(parsed.statusCode, 200);
+      assert.equal(parsed.hasClients, true);
+      assert.ok(parsed.url.includes('X-Amz-Signature='));
+    } finally {
+      fs.rmSync(tmpProject, { recursive: true, force: true });
+      fs.rmSync(synthOutDir, { recursive: true, force: true });
+      fs.rmSync(isolatedRunDir, { recursive: true, force: true });
+    }
+  });
 });
+
+function findSynthesizedLambdaBundle(synthOutDir: string): string {
+  const candidates = fs
+    .readdirSync(synthOutDir)
+    .filter((name) => name.startsWith('asset.'))
+    .map((name) => path.join(synthOutDir, name, 'index.mjs'))
+    .filter((filePath) => fs.existsSync(filePath));
+  assert.equal(
+    candidates.length,
+    1,
+    `Expected exactly 1 synthesized Lambda index.mjs in ${synthOutDir}, found ${candidates.length}`,
+  );
+  return candidates[0];
+}
+
+function assertZeroExternalNonBuiltinImports(
+  bundlePath: string,
+  code: string,
+  label: string,
+): void {
+  assert.ok(
+    !code.includes('Dynamic require of'),
+    `${label} must not contain esbuild ESM dynamic require error shims`,
+  );
+
+  const parsed = esbuild.buildSync({
+    entryPoints: [bundlePath],
+    bundle: false,
+    write: false,
+    metafile: true,
+    format: 'esm',
+    platform: 'node',
+  });
+  const inputs = Object.values(parsed.metafile.inputs);
+  assert.equal(inputs.length, 1, `${label} should parse as a single ESM module`);
+
+  const requireCalls: string[] = [];
+  const nonBuiltins: string[] = [];
+  for (const imp of inputs[0].imports) {
+    if (imp.kind === 'require-call') {
+      requireCalls.push(imp.path);
+    }
+    if (!nodeModule.isBuiltin(imp.path)) {
+      nonBuiltins.push(`${imp.kind}:${imp.path}`);
+    }
+  }
+
+  assert.deepEqual(
+    requireCalls,
+    [],
+    `${label} must not contain CommonJS require() calls, found: ${requireCalls.join(', ')}`,
+  );
+  assert.deepEqual(
+    nonBuiltins,
+    [],
+    `${label} must only import Node.js built-in modules, found: ${nonBuiltins.join(', ')}`,
+  );
+}

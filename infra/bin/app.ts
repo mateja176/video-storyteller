@@ -41,6 +41,7 @@ const stage = parseStage(readOptionalContext(app, 'stage'));
 const googleOAuthSecretArn = readOptionalContext(app, 'googleOAuthSecretArn');
 const iconfinderSecretArn = readOptionalContext(app, 'iconfinderSecretArn');
 const customDomainName = readOptionalContext(app, 'customDomainName');
+const cognitoDomainPrefix = readOptionalContext(app, 'cognitoDomainPrefix');
 const apiEntry = readOptionalContext(app, 'apiEntry');
 const extraCorsOrigins = parseExtraCorsOrigins(
   readOptionalContext(app, 'extraCorsOrigins'),
@@ -56,6 +57,7 @@ new VideoStorytellerStack(app, `VideoStoryteller-${stage}`, {
   googleOAuthSecretArn,
   iconfinderSecretArn,
   customDomainName,
+  cognitoDomainPrefix,
   apiEntry,
   extraCorsOrigins,
   env,

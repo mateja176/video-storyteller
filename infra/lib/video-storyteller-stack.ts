@@ -24,6 +24,7 @@ export interface VideoStorytellerStackProps extends cdk.StackProps {
   readonly googleOAuthSecretArn?: string;
   readonly iconfinderSecretArn?: string;
   readonly customDomainName?: string;
+  readonly cognitoDomainPrefix?: string;
   readonly apiCode?: lambda.Code;
   readonly apiEntry?: string;
   readonly extraCorsOrigins?: readonly string[];
@@ -66,6 +67,39 @@ const SPA_REWRITE_FUNCTION_CODE = [
   '  return request;',
   '}',
 ].join('\n');
+
+const COGNITO_DOMAIN_PREFIX_REGEX = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/;
+const COGNITO_RESERVED_WORDS_REGEX = /aws|amazon|cognito/i;
+
+export function validateCognitoDomainPrefix(raw: string): string {
+  const trimmed = raw.trim();
+  if (!trimmed) {
+    throw new Error('cognitoDomainPrefix must not be empty when provided.');
+  }
+  if (trimmed.length > 63 || !COGNITO_DOMAIN_PREFIX_REGEX.test(trimmed)) {
+    throw new Error(
+      `Invalid cognitoDomainPrefix "${trimmed}". Must be 1-63 characters using only lowercase letters, numbers, and hyphens, and must start and end with a letter or number.`,
+    );
+  }
+  if (COGNITO_RESERVED_WORDS_REGEX.test(trimmed)) {
+    throw new Error(
+      `Invalid cognitoDomainPrefix "${trimmed}". Must not contain reserved words "aws", "amazon", or "cognito".`,
+    );
+  }
+  return trimmed;
+}
+
+function resolveDefaultCognitoDomainPrefix(
+  stage: DeployStage,
+  account: string,
+  domainHash: string,
+): string {
+  const prefix = `video-storyteller-${stage}-${account}-${domainHash}`;
+  if (!cdk.Token.isUnresolved(account)) {
+    return validateCognitoDomainPrefix(prefix);
+  }
+  return prefix;
+}
 
 function normalizeOrigin(raw: string): string {
   return raw.trim().replace(/\/+$/, '');
@@ -355,9 +389,14 @@ export class VideoStorytellerStack extends cdk.Stack {
       .digest('hex')
       .slice(0, 8);
 
+    const domainPrefix =
+      props.cognitoDomainPrefix !== undefined
+        ? validateCognitoDomainPrefix(props.cognitoDomainPrefix)
+        : resolveDefaultCognitoDomainPrefix(props.stage, this.account, domainHash);
+
     this.userPoolDomain = this.userPool.addDomain('HostedUiDomain', {
       cognitoDomain: {
-        domainPrefix: `video-storyteller-${props.stage}-${domainHash}`,
+        domainPrefix,
       },
     });
 
@@ -473,6 +512,8 @@ export class VideoStorytellerStack extends cdk.Stack {
             minify: true,
             sourceMap: false,
             forceDockerBundling: false,
+            bundleAwsSDK: true,
+            externalModules: [],
             mainFields: ['module', 'main'],
           },
         });
@@ -494,7 +535,7 @@ export class VideoStorytellerStack extends cdk.Stack {
                   format: 'esm',
                   minify: true,
                   sourcemap: false,
-                  external: ['@aws-sdk/*'],
+                  external: [],
                   mainFields: ['module', 'main'],
                   outfile: path.join(outputDir, 'index.mjs'),
                 });
@@ -534,7 +575,6 @@ export class VideoStorytellerStack extends cdk.Stack {
           's3:GetObject',
           's3:PutObject',
           's3:DeleteObject',
-          's3:HeadObject',
         ],
         resources: [`${this.mediaBucket.bucketArn}/media/*`],
       }),
