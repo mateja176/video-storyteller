@@ -564,18 +564,22 @@ const StoryMonitor = ({
     dispatch(ActionCreators.sweep());
     toggleActions(otherSkippedActionIds);
   };
-  const deleteActionAndDuration = (id: ActionWithId['id']) => {
-    setDurations(
-      durations.filter((_, i) => i !== stagedActionIds.indexOf(id) - 1),
-    );
-
-    deleteAction(id);
-  };
   const deleteActions = (actionsToDelete: typeof stagedActionIds) => {
-    const indexesToDelete = actionsToDelete.map(
-      (id) => stagedActionIds.indexOf(id) - 1,
+    const remainingIds = stagedActionIds.filter(
+      (id) => !actionsToDelete.includes(id),
     );
-    setDurations(durations.filter((_, i) => !indexesToDelete.includes(i)));
+    const remainingDurations = durations.filter(
+      (_, i) => !actionsToDelete.includes(stagedActionIds[i + 1]),
+    );
+    const isSurvivingActive = (id: number) =>
+      !actionsToDelete.includes(id) && !skippedActionIds.includes(id);
+    const destination =
+      stagedActionIds.slice(currentStateIndex).find(isSurvivingActive) ??
+      last(stagedActionIds.slice(0, currentStateIndex).filter(isSurvivingActive)) ??
+      0;
+
+    cancelPlayback();
+    setDurations(remainingDurations);
 
     const otherSkippedActionIds = skippedActionIds.filter(
       (skippedAction) => !actionsToDelete.includes(skippedAction),
@@ -589,6 +593,17 @@ const StoryMonitor = ({
     dispatch(ActionCreators.sweep());
 
     toggleActions(otherSkippedActionIds);
+    dispatch(ActionCreators.jumpToAction(destination));
+    setLastJumpedToActionId(destination);
+    setTotalElapsedTime(
+      audioPositionMsForCursor({
+        stagedActionIds: remainingIds,
+        skippedActionIds: otherSkippedActionIds,
+        durations: remainingDurations,
+        currentStateIndex: remainingIds.indexOf(destination),
+        isPlaying: false,
+      }),
+    );
   };
 
   const [deleteHovered, setDeleteHovered] = React.useState(false);
@@ -941,8 +956,6 @@ const StoryMonitor = ({
               precedingActionIndex >= 0
                 ? editableActions[precedingActionIndex]
                 : undefined;
-            const followingActionIndex = i + 1;
-            const followingAction = nth(followingActionIndex, editableActions);
 
             const initialValues = {
               duration,
@@ -1085,30 +1098,18 @@ const StoryMonitor = ({
                             e.stopPropagation();
 
                             if (isCreateAction(action)) {
-                              const actionsToDelete = editableActions
-                                .filter(
-                                  (actionById) =>
-                                    isCudActionById(actionById) &&
-                                    actionById.action.payload.payload.id ===
-                                      hoveredActionId,
-                                )
-                                .map((actionById) => actionById.id);
-
-                              deleteActions(actionsToDelete);
-                            } else {
-                              deleteActionAndDuration(id);
-                            }
-
-                            // TODO prefer jumping to active action
-                            // TODO handle case when "create" action is deleted
-                            if (id === currentActionId) {
-                              setLastJumpedToActionId(
-                                followingAction
-                                  ? followingAction.id
-                                  : precedingAction
-                                  ? precedingAction.id
-                                  : -1,
+                              const blockId = action.payload.payload.id;
+                              deleteActions(
+                                editableActions
+                                  .filter(
+                                    (entry) =>
+                                      isCudActionById(entry) &&
+                                      entry.action.payload.payload.id === blockId,
+                                  )
+                                  .map((entry) => entry.id),
                               );
+                            } else {
+                              deleteActions([id]);
                             }
                           }}
                           onMouseEnter={() => {

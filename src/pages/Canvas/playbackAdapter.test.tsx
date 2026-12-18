@@ -233,6 +233,68 @@ describe('StoryMonitor playback adapter', () => {
     return { advance, nowSpy };
   };
 
+  it.each([false, true])(
+    'deletes the selected block and its edits with another card hovered: %s',
+    (hoverOther) => {
+      const image = (id: string): Action => ({
+        type: 'create',
+        payload: {
+          type: 'image',
+          payload: {
+            id,
+            top: 0,
+            left: 0,
+            width: 100,
+            height: 100,
+            block: { name: 'scene.png', downloadUrl: `media://image/${id}` },
+          },
+        },
+      });
+      const harness = setupPlayback(
+        makeStory(
+          'delete',
+          [100, 200, 300, 400, 0],
+          [
+            image('a'),
+            {
+              type: 'update/move',
+              payload: { payload: { id: 'a', top: 5, left: 5 } },
+            },
+            image('b'),
+            makeAction(10),
+            makeAction(20),
+          ],
+        ),
+      );
+      harness.jumpTo(2);
+      harness.toggleAction(3);
+      const cards = harness.container.querySelectorAll('.action-card');
+      if (hoverOther) fireEvent.mouseEnter(cards[2]);
+      fireEvent.click(harness.getAllByTitle('Delete action')[0]);
+      const {
+        stagedActionIds,
+        currentStateIndex,
+        skippedActionIds,
+      } = liftedStore.getState();
+      expect(stagedActionIds).toEqual([0, 3, 4, 5]);
+      expect(skippedActionIds).toEqual([3]);
+      expect(stagedActionIds[currentStateIndex]).toBe(4);
+      expect(harness.getState().durations).toEqual([300, 400, 0]);
+    },
+  );
+
+  it('moves back to the previous action and then to the start when deleting the last card', () => {
+    const harness = setupPlayback(makeStory('last', [100, 0]));
+    harness.jumpTo(2);
+    fireEvent.click(harness.getAllByTitle('Delete action')[1]);
+    expect(liftedStore.getState().currentStateIndex).toBe(1);
+    expect(harness.getState().durations).toEqual([0]);
+    fireEvent.click(harness.getByTitle('Delete action'));
+    expect(liftedStore.getState().stagedActionIds).toEqual([0]);
+    expect(liftedStore.getState().currentStateIndex).toBe(0);
+    expect(harness.getState().durations).toEqual([]);
+  });
+
   it('reproduces and eliminates pause drift across repeated pause/resume cycles', () => {
     const clock = createClock(10000);
     const logEventSpy = jest
