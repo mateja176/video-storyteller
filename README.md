@@ -72,7 +72,7 @@ reference, or legacy Firebase/RxFire reference appears in `build/`.
 
 ## Run locally for development
 
-Start the local Hono backend with ephemeral storage and local JWT auth. Set `LOCAL_IMAGE_GENERATION_FIXTURE=true` to test the image editor with a fixed PNG. The local server never sends paid requests.
+Start the local Hono backend with ephemeral storage and local JWT auth. Set `LOCAL_IMAGE_GENERATION_FIXTURE=true` to test the image editor with a fixed PNG. Image generation is off by default. The fixture takes precedence over Codex so browser tests never use your account.
 
 ```sh
 HOST=127.0.0.1 PORT=4000 AUTH_MODE=local ALLOWED_ORIGINS=http://localhost:3000,http://127.0.0.1:3000 npm --prefix backend run start:local
@@ -86,6 +86,20 @@ REACT_APP_API_URL=http://127.0.0.1:4000 REACT_APP_AUTH_MODE=local npm start
 ```
 
 Open <http://localhost:3000> and click **Sign in** to create a local session.
+
+### Optional local Codex images
+
+Use this only on a trusted development machine. Check `codex login status` for your ChatGPT login. Start the backend with the following command and use the same Vite command as above.
+
+```sh
+LOCAL_IMAGE_GENERATION=codex HOST=127.0.0.1 PORT=4000 AUTH_MODE=local npm --prefix backend run start:local
+```
+
+Open **Images**, describe the image and choose **Generate image**. Choose **Refine** under a PNG, JPEG or WebP to make a variation. The CLI sends the prompt and optional reference to OpenAI. This uses your Codex allowance. It does not require an Images API key.
+
+The server accepts one Codex job at a time. Each job runs in a temporary directory with a four-minute timeout. The CLI must support `codex exec --json` and save the PNG under `$CODEX_HOME/generated_images/<thread-id>/` (tested with 0.175.0). Codex retains its output there after the local media library shuts down. The server removes its temporary reference copy.
+
+Keep the server on loopback. Local sign-in is for testing and anyone who can reach it could consume your allowance. Do not expose it through a tunnel or proxy.
 
 ### Production configuration
 

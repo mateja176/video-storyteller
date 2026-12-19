@@ -61,6 +61,15 @@ export async function startLocalServer(
     options.allowedOrigins ??
     parseAllowedOrigins(process.env.ALLOWED_ORIGINS, DEFAULT_LOCAL_ALLOWED_ORIGINS);
 
+  const fixture = options.generationFixture ??
+    process.env.LOCAL_IMAGE_GENERATION_FIXTURE === 'true';
+  const codex = options.generationFixture === undefined && !fixture &&
+    process.env.LOCAL_IMAGE_GENERATION === 'codex';
+  if (codex && (host !== '127.0.0.1' || allowedOrigins.some(origin =>
+    !/^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(origin)))) {
+    throw Error('Local Codex requires 127.0.0.1 and loopback browser origins.');
+  }
+
   const storyStore = new LocalStoryStore();
   let boundOrigin = `http://${host}`;
   const mediaStore = new LocalMediaStore({
@@ -78,8 +87,9 @@ export async function startLocalServer(
     mediaUrlTtlSeconds: options.mediaUrlTtlSeconds,
     publicMediaRedirectTtlSeconds: options.publicMediaRedirectTtlSeconds,
     uploadUrlTtlSeconds: options.uploadUrlTtlSeconds,
-    generation: (options.generationFixture ?? process.env.LOCAL_IMAGE_GENERATION_FIXTURE === 'true')
-      ? localGeneration(mediaStore) : undefined,
+    generation: fixture || codex
+      ? localGeneration(mediaStore, fixture ? 'fixture' : 'codex')
+      : undefined,
   });
 
   // Mount local-only endpoints strictly outside createApp().

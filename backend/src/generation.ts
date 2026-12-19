@@ -18,7 +18,7 @@ export type Job = {
   assetId?: string;
 };
 export interface Generation {
-  submit(owner: string, data: ImageInput): Promise<Job | 'limit'>;
+  submit(owner: string, data: ImageInput): Promise<Job | 'limit' | 'busy'>;
   get(owner: string, id: string): Promise<Job | undefined>;
 }
 
@@ -60,6 +60,7 @@ export function registerGeneration(
     )
       return jsonError(c, 404, 'not_found', 'Image not found.');
     const job = await service.submit(uid, parsed.data);
+    if (job === 'busy') return jsonError(c, 409, 'service_unavailable', 'Another image is being generated.');
     if (job === 'limit')
       return jsonError(
         c,
