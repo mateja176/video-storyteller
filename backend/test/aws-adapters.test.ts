@@ -6,7 +6,6 @@ import {
   HeadObjectCommand,
   PutObjectCommand,
 } from '@aws-sdk/client-s3';
-import { GetSecretValueCommand } from '@aws-sdk/client-secrets-manager';
 import {
   DeleteCommand,
   GetCommand,
@@ -21,7 +20,6 @@ import {
   CognitoAuthVerifier,
   DynamoStoryStore,
   S3MediaStore,
-  SecretsManagerIconfinderCredentialsProvider,
   STORY_GSI1_NAME,
   STORY_SK,
   MEDIA_GSI1_NAME,
@@ -38,7 +36,6 @@ import {
   type PresignS3UrlFn,
   type S3ClientLike,
   type S3PresignCommand,
-  type SecretsManagerClientLike,
 } from '../src/aws/index.ts';
 import { MEDIA_LIMITS, type StoryWithId } from '../src/contract.ts';
 import { createLambdaHandler, type LambdaEnv } from '../src/lambda.ts';
@@ -994,121 +991,6 @@ describe('CognitoAuthVerifier', () => {
   });
 });
 
-describe('SecretsManagerIconfinderCredentialsProvider', () => {
-  it('returns null without AWS call when secretArn is unset', async () => {
-    let calls = 0;
-    const provider = new SecretsManagerIconfinderCredentialsProvider({
-      secretArn: '',
-      client: {
-        async send() {
-          calls += 1;
-          return {};
-        },
-      },
-    });
-
-    assert.equal(await provider.getCredentials(), null);
-    assert.equal(calls, 0);
-  });
-
-  it('caches credentials, coalesces concurrent reads, refreshes after TTL, and never logs secrets', async () => {
-    let nowMs = 1_700_000_000_000;
-    let calls = 0;
-    const logs: SafeLogEntry[] = [];
-    const secretValue = 'super-sensitive-iconfinder-secret-xyz';
-
-    let releaseFirst!: () => void;
-    const firstGate = new Promise<void>((resolve) => {
-      releaseFirst = resolve;
-    });
-
-    const client: SecretsManagerClientLike = {
-      async send(command) {
-        assert.ok(command instanceof GetSecretValueCommand);
-        assert.equal(
-          command.input.SecretId,
-          'arn:aws:secretsmanager:us-east-1:123456789012:secret:iconfinder',
-        );
-        calls += 1;
-        if (calls === 1) {
-          await firstGate;
-        }
-        return {
-          SecretString: JSON.stringify({
-            clientId: 'if-client-id',
-            clientSecret: secretValue,
-          }),
-        };
-      },
-    };
-
-    const provider = new SecretsManagerIconfinderCredentialsProvider({
-      secretArn:
-        'arn:aws:secretsmanager:us-east-1:123456789012:secret:iconfinder',
-      client,
-      cacheTtlMs: 300_000,
-      now: () => nowMs,
-      logger: (entry) => logs.push(entry),
-    });
-
-    // Two concurrent calls coalesce into a single Secrets Manager GetSecretValue call.
-    const p1 = provider.getCredentials();
-    const p2 = provider.getCredentials();
-    releaseFirst();
-    const [c1, c2] = await Promise.all([p1, p2]);
-    assert.deepEqual(c1, {
-      clientId: 'if-client-id',
-      clientSecret: secretValue,
-    });
-    assert.deepEqual(c2, c1);
-    assert.equal(calls, 1);
-
-    // Subsequent call within TTL uses cache.
-    nowMs += 299_000;
-    const c3 = await provider.getCredentials();
-    assert.deepEqual(c3, c1);
-    assert.equal(calls, 1);
-
-    // After TTL expires, fetches again.
-    nowMs += 2_000;
-    const c4 = await provider.getCredentials();
-    assert.deepEqual(c4, c1);
-    assert.equal(calls, 2);
-
-    assert.equal(JSON.stringify(logs).includes(secretValue), false);
-  });
-
-  it('returns null safely on malformed/empty secrets or AWS errors without leaking secret text to logs', async () => {
-    const logs: SafeLogEntry[] = [];
-    const leakedText = 'TOP_SECRET_VALUE_999';
-
-    const malformedProvider = new SecretsManagerIconfinderCredentialsProvider({
-      secretArn: 'arn:aws:secretsmanager:us-east-1:123456789012:secret:bad',
-      client: {
-        async send() {
-          return { SecretString: `not-json-${leakedText}` };
-        },
-      },
-      logger: (entry) => logs.push(entry),
-    });
-    assert.equal(await malformedProvider.getCredentials(), null);
-
-    const errorProvider = new SecretsManagerIconfinderCredentialsProvider({
-      secretArn: 'arn:aws:secretsmanager:us-east-1:123456789012:secret:err',
-      client: {
-        async send() {
-          throw new Error(`AWS error containing ${leakedText}`);
-        },
-      },
-      logger: (entry) => logs.push(entry),
-    });
-    assert.equal(await errorProvider.getCredentials(), null);
-
-    assert.equal(logs.length, 2);
-    assert.equal(JSON.stringify(logs).includes(leakedText), false);
-  });
-});
-
 describe('Lambda HTTP API v2 entrypoint (backend/src/lambda.ts)', () => {
   it('handles /api/me, /api/public/stories/:id, public media 302 redirect + unpublish revocation, and returns 404 for /api/local-auth/token', async () => {
     const nowMs = Date.parse('2026-12-17T18:00:00.000Z');
@@ -1363,7 +1245,7 @@ describe('Lambda HTTP API v2 entrypoint (backend/src/lambda.ts)', () => {
     assert.equal(revokedMediaRes.headers?.['cache-control'], 'no-store');
   });
 
-  it('rejects localhost Origin when ALLOWED_ORIGINS is empty and returns 503 for IconFinder when secret ARN is unset', async () => {
+  it('rejects localhost Origin when ALLOWED_ORIGINS is empty and disables unconfigured image generation', async () => {
     const db = new MockDynamoTable();
     const s3 = new MockS3Bucket();
 
@@ -1398,92 +1280,18 @@ describe('Lambda HTTP API v2 entrypoint (backend/src/lambda.ts)', () => {
     );
     assert.equal(corsRes.statusCode, 403);
 
-    const iconfinderRes = await lambdaHandler(
+    const capabilities = await lambdaHandler(
       makeHttpApiV2Event({
         method: 'GET',
-        path: '/api/iconfinder/search',
+        path: '/api/image-generation',
         queryString: 'query=cat',
         headers: {
           authorization: 'Bearer token',
         },
       }),
     );
-    assert.equal(iconfinderRes.statusCode, 503);
-    assert.equal(JSON.parse(iconfinderRes.body).error, 'service_unavailable');
-  });
-
-  it('wires SecretsManagerIconfinderCredentialsProvider into /api/iconfinder/search over HTTP API v2', async () => {
-    const db = new MockDynamoTable();
-    const s3 = new MockS3Bucket();
-    let secretFetches = 0;
-
-    const lambdaHandler = createLambdaHandler(
-      {
-        TABLE_NAME: 'vs-prod-table',
-        MEDIA_BUCKET_NAME: 'vs-prod-media-bucket',
-        COGNITO_USER_POOL_ID: 'us-east-1_example',
-        COGNITO_CLIENT_ID: 'spa-client-id',
-        ICONFINDER_SECRET_ARN:
-          'arn:aws:secretsmanager:us-east-1:123456789012:secret:iconfinder-prod',
-      },
-      {
-        dynamoDocClient: db,
-        s3Client: s3,
-        presignUrl: s3.presignUrl,
-        jwtVerifier: {
-          async verify() {
-            return { sub: 'user-if', email: 'if@example.com' };
-          },
-        },
-        secretsManagerClient: {
-          async send() {
-            secretFetches += 1;
-            return {
-              SecretString: JSON.stringify({
-                clientId: 'prod-client-id',
-                clientSecret: 'prod-client-secret',
-              }),
-            };
-          },
-        },
-        iconfinder: {
-          fetchFn: async (input) => {
-            const url = String(input);
-            if (url.includes('/oauth2/token')) {
-              return new Response(
-                JSON.stringify({ access_token: 'upstream-jwt', expires_in: 600 }),
-                {
-                  status: 200,
-                  headers: { 'content-type': 'application/json' },
-                },
-              );
-            }
-            return new Response(
-              JSON.stringify({ icons: [{ icon_id: 42 }], total_count: 1 }),
-              {
-                status: 200,
-                headers: { 'content-type': 'application/json' },
-              },
-            );
-          },
-        },
-      },
-    );
-
-    const searchRes = await lambdaHandler(
-      makeHttpApiV2Event({
-        method: 'GET',
-        path: '/api/iconfinder/search',
-        queryString: 'query=rocket&count=5',
-        headers: { authorization: 'Bearer token' },
-      }),
-    );
-    assert.equal(searchRes.statusCode, 200);
-    assert.deepEqual(JSON.parse(searchRes.body), {
-      icons: [{ icon_id: 42 }],
-      total_count: 1,
-    });
-    assert.equal(secretFetches, 1);
+    assert.equal(capabilities.statusCode, 200);
+    assert.deepEqual(JSON.parse(capabilities.body), { enabled: false });
   });
 
   it('presigns nonempty image and audio PUTs without empty-body checksums while signing content-length, expiry, and keeping GET response checksum mode unchanged', async () => {

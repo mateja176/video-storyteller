@@ -15,8 +15,7 @@ development and testing:
 - **Backend API (`backend/`):** Hono HTTP API on Node 24 (`ARM64` AWS Lambda
   behind API Gateway HTTP API v2 at `/api/*`). Uses DynamoDB single-table
   storage for stories and media metadata, private S3 media storage with
-  presigned uploads/downloads, and Secrets Manager for IconFinder API v3
-  credentials.
+  presigned uploads/downloads, and an optional queue for image generation. The image worker reads its OpenAI key from Secrets Manager.
 - **Auth:** Amazon Cognito User Pool Hosted UI with Google IdP and OAuth 2.0
   Authorization Code Grant + PKCE (`S256`). Local development and browser tests
   use `AUTH_MODE=local` (`backend/src/localServer.ts`), which fails closed if
@@ -73,8 +72,7 @@ reference, or legacy Firebase/RxFire reference appears in `build/`.
 
 ## Run locally for development
 
-Start the local Hono backend (ephemeral local stores, local JWT auth, and a
-loopback IconFinder fixture):
+Start the local Hono backend with ephemeral storage and local JWT auth. Set `LOCAL_IMAGE_GENERATION_FIXTURE=true` to test the image editor with a fixed PNG. The local server never sends paid requests.
 
 ```sh
 HOST=127.0.0.1 PORT=4000 AUTH_MODE=local ALLOWED_ORIGINS=http://localhost:3000,http://127.0.0.1:3000 npm --prefix backend run start:local

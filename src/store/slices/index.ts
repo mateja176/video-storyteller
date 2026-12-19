@@ -1,6 +1,5 @@
 export * from './auth';
 export * from './canvas';
-export * from './imageLibrary';
 export * from './images';
 export * from './lang';
 export * from './router';

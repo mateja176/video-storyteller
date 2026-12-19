@@ -487,6 +487,18 @@ export class LocalMediaStore implements MediaStore {
     };
   }
 
+  async readyImage(ownerId: string, assetId: string, ttlSeconds: number) {
+    const record = this.records.get(this.recordKey(ownerId, 'image', assetId));
+    if (!record || record.status !== 'ready') return;
+    const signed = await this.createDownloadUrl({
+      ownerId,
+      kind: 'image',
+      assetId,
+      ttlSeconds,
+    });
+    return this.toMediaItem(record, signed.url);
+  }
+
   async listReady(params: {
     ownerId: string;
     kind: MediaKind;

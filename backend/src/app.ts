@@ -14,16 +14,12 @@ import {
 } from './http.ts';
 import type {
   AuthVerifier,
-  IconfinderCredentialsProvider,
   MediaStore,
   SafeLogger,
   StoryStore,
 } from './ports.ts';
 import { registerAuthRoutes } from './routes/auth.ts';
-import {
-  registerIconfinderRoutes,
-  type RateLimiter,
-} from './routes/iconfinder.ts';
+import { registerGeneration, type Generation } from './generation.ts';
 import { registerMediaRoutes } from './routes/media.ts';
 import { registerStoriesRoutes } from './routes/stories.ts';
 
@@ -31,22 +27,13 @@ export interface CreateAppOptions {
   authVerifier: AuthVerifier;
   storyStore: StoryStore;
   mediaStore: MediaStore;
-  iconfinderCredentialsProvider: IconfinderCredentialsProvider;
   allowedOrigins?: readonly string[];
   publicApiOrigin?: string | (() => string);
   mediaBucketName?: string;
   mediaUrlTtlSeconds?: number;
   publicMediaRedirectTtlSeconds?: number;
   uploadUrlTtlSeconds?: number;
-  iconfinder?: {
-    fetchFn?: typeof fetch;
-    tokenUrl?: string;
-    searchUrl?: string;
-    timeoutMs?: number;
-    rateLimiter?: RateLimiter;
-    rateLimitMax?: number;
-    rateLimitWindowMs?: number;
-  };
+  generation?: Generation;
   now?: () => number;
   logger?: SafeLogger;
 }
@@ -109,19 +96,7 @@ export function createApp(options: CreateAppOptions): Hono {
     uploadUrlTtlSeconds,
     now,
   });
-  registerIconfinderRoutes(app, {
-    authVerifier: options.authVerifier,
-    credentialsProvider: options.iconfinderCredentialsProvider,
-    fetchFn: options.iconfinder?.fetchFn,
-    tokenUrl: options.iconfinder?.tokenUrl,
-    searchUrl: options.iconfinder?.searchUrl,
-    timeoutMs: options.iconfinder?.timeoutMs,
-    rateLimiter: options.iconfinder?.rateLimiter,
-    rateLimitMax: options.iconfinder?.rateLimitMax,
-    rateLimitWindowMs: options.iconfinder?.rateLimitWindowMs,
-    now,
-    logger,
-  });
+  registerGeneration(app, options.authVerifier, options.mediaStore, options.generation, mediaUrlTtlSeconds);
 
   app.notFound((c) => {
     const origin = c.req.header('origin');

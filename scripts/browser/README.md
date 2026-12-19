@@ -27,7 +27,7 @@ override the default screenshot directory (`coverage/browser`).
 ## What the suite verifies
 
 `scripts/browser/run.cjs` starts the real local Hono backend
-(`backend/src/localServer.ts` in `AUTH_MODE=local` with the loopback IconFinder
+(`backend/src/localServer.ts` in `AUTH_MODE=local` with the local image generation
 fixture) on an ephemeral loopback port and serves the React editor on a second
 ephemeral loopback port. Chromium blocks all non-loopback network traffic.
 
@@ -41,9 +41,7 @@ ephemeral loopback port. Chromium blocks all non-loopback network traffic.
    files; uploading a PNG image and dragging it onto the canvas; persisting
    canonical `media://image/<id>` refs across reload; audio upload failure
    recovery and live `role="progressbar"` reporting.
-3. **VS-12 IconFinder search:** Debounced authenticated search against
-   `/api/iconfinder/search`, decoded thumbnail rendering and drag onto canvas,
-   `401` on anonymous search, and zero secret exposure.
+3. **VS-46 Image generation.** Generate and refine a private image with the local fixture, drag it onto the canvas, reload it and check anonymous access.
 4. **VS-16 Audio transport and HTTP 206 seeking:** Real Chromium WAV playback
    with `206 Partial Content` byte-range requests, paused timeline seek, play,
    pause, resume, stop/rewind to zero, and rewind on story replacement.
@@ -53,6 +51,6 @@ ephemeral loopback port. Chromium blocks all non-loopback network traffic.
    `Cache-Control: no-store` on Story A's copied image and audio URLs while
    Story B's shared assets remain `200`/`206`; unpublishing Story B revokes
    Story B's public URLs while the author retains full access.
-6. **VS-19 Token isolation:** Confirms zero JWTs or IconFinder secrets exist in
+6. **VS-19 Token isolation:** Confirms zero JWTs or provider secrets exist in
    `localStorage`, Redux state, or the DOM, and that `auth.user` contains only
    the 5 profile fields.

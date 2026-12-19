@@ -123,7 +123,7 @@ async function startLocalBackend(children, appOrigin) {
         AUTH_MODE: 'local',
         NODE_ENV: 'development',
         ALLOWED_ORIGINS: appOrigin,
-        LOCAL_ICONFINDER_FIXTURE: 'true',
+        LOCAL_IMAGE_GENERATION_FIXTURE: 'true',
       },
     },
   );
@@ -288,7 +288,7 @@ async function main() {
     };
     await writeFile(join(temp, 'playwright.json'), JSON.stringify(config));
 
-    const { apiOrigin, iconfinderOrigin } = await startLocalBackend(
+    const { apiOrigin } = await startLocalBackend(
       children,
       origin,
     );
@@ -319,7 +319,6 @@ async function main() {
     const options = {
       origin,
       apiOrigin,
-      iconfinderOrigin,
       artifacts,
       audioDuration,
       fixtures: {

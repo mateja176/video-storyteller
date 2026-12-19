@@ -91,6 +91,7 @@ export interface MediaStore {
     downloadUrlTtlSeconds: number;
     nowIso: string;
   }): Promise<CompleteUploadResult>;
+  readyImage(ownerId: string, assetId: string, ttlSeconds: number): Promise<MediaItem | undefined>;
   listReady(params: {
     ownerId: string;
     kind: MediaKind;
@@ -112,15 +113,6 @@ export interface MediaStore {
     assetId: string;
     ttlSeconds: number;
   }): Promise<SignedDownloadUrl>;
-}
-
-export interface IconfinderCredentials {
-  clientId: string;
-  clientSecret: string;
-}
-
-export interface IconfinderCredentialsProvider {
-  getCredentials(): Promise<IconfinderCredentials | null>;
 }
 
 export interface SafeLogEntry {

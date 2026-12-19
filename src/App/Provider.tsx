@@ -48,7 +48,10 @@ const Provider: FC<ProviderProps> = ({ children }) => {
     if (process.env.NODE_ENV === 'production' && env.logRocketId) {
       LogRocket.init(env.logRocketId, {
         network: {
-          requestSanitizer: sanitizeLogRocketNetworkRequest,
+          requestSanitizer: (request) =>
+            request.url.includes('/api/image-generation')
+              ? null
+              : sanitizeLogRocketNetworkRequest(request),
         },
       });
 

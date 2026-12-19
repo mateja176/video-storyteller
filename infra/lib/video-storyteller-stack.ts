@@ -12,6 +12,8 @@ import * as iam from 'aws-cdk-lib/aws-iam';
 import * as lambda from 'aws-cdk-lib/aws-lambda';
 import * as lambdaNodejs from 'aws-cdk-lib/aws-lambda-nodejs';
 import * as logs from 'aws-cdk-lib/aws-logs';
+import * as sqs from 'aws-cdk-lib/aws-sqs';
+import { SqsEventSource } from 'aws-cdk-lib/aws-lambda-event-sources';
 import * as s3 from 'aws-cdk-lib/aws-s3';
 import * as secretsmanager from 'aws-cdk-lib/aws-secretsmanager';
 import { Construct } from 'constructs';
@@ -22,7 +24,10 @@ export type DeployStage = 'dev' | 'prod';
 export interface VideoStorytellerStackProps extends cdk.StackProps {
   readonly stage: DeployStage;
   readonly googleOAuthSecretArn?: string;
-  readonly iconfinderSecretArn?: string;
+  readonly openAiSecretArn?: string;
+  readonly dailyUserLimit?: number;
+  readonly dailyBudgetCents?: number;
+  readonly maxCostCents?: number;
   readonly customDomainName?: string;
   readonly cognitoDomainPrefix?: string;
   readonly apiCode?: lambda.Code;
@@ -182,7 +187,6 @@ export class VideoStorytellerStack extends cdk.Stack {
   public readonly userPool: cognito.UserPool;
   public readonly userPoolDomain: cognito.UserPoolDomain;
   public readonly userPoolClient: cognito.UserPoolClient;
-  public readonly iconfinderSecret: secretsmanager.ISecret;
   public readonly apiFunction: lambda.Function;
 
   constructor(scope: Construct, id: string, props: VideoStorytellerStackProps) {
@@ -361,17 +365,6 @@ export class VideoStorytellerStack extends cdk.Stack {
           removalPolicy,
         });
 
-    this.iconfinderSecret = props.iconfinderSecretArn
-      ? secretsmanager.Secret.fromSecretCompleteArn(
-          this,
-          'IconfinderSecret',
-          props.iconfinderSecretArn,
-        )
-      : new secretsmanager.Secret(this, 'IconfinderSecret', {
-          description: `IconFinder OAuth client credentials for video-storyteller (${props.stage}). Store JSON keys clientId and clientSecret.`,
-          removalPolicy,
-        });
-
     this.userPool = new cognito.UserPool(this, 'UserPool', {
       signInAliases: { email: true },
       standardAttributes: {
@@ -459,7 +452,6 @@ export class VideoStorytellerStack extends cdk.Stack {
       MEDIA_BUCKET_NAME: this.mediaBucket.bucketName,
       COGNITO_USER_POOL_ID: this.userPool.userPoolId,
       COGNITO_CLIENT_ID: this.userPoolClient.userPoolClientId,
-      ICONFINDER_SECRET_ARN: this.iconfinderSecret.secretArn,
       ALLOWED_ORIGINS: allowedOrigins.join(','),
       PUBLIC_API_ORIGIN: customOrigin ?? distributionOrigin,
       MEDIA_URL_TTL_SECONDS: '300',
@@ -580,14 +572,97 @@ export class VideoStorytellerStack extends cdk.Stack {
       }),
     );
 
-    this.apiFunction.addToRolePolicy(
-      new iam.PolicyStatement({
-        sid: 'IconfinderSecretRead',
-        effect: iam.Effect.ALLOW,
-        actions: ['secretsmanager:GetSecretValue'],
-        resources: [this.iconfinderSecret.secretArn],
-      }),
-    );
+    if (props.openAiSecretArn) {
+      const { openAiSecretArn, dailyUserLimit, dailyBudgetCents, maxCostCents } = props;
+      const prefix = `arn:aws:secretsmanager:${this.region}:${this.account}:secret:video-storyteller/${props.stage}/openai-`;
+      if (
+        !openAiSecretArn.startsWith(prefix) ||
+        !/^[A-Za-z0-9]{6}$/.test(openAiSecretArn.slice(prefix.length))
+      ) {
+        throw Error('Invalid OpenAI secret ARN for this stage, account or region.');
+      }
+      if (
+        ![dailyUserLimit, dailyBudgetCents, maxCostCents].every(
+          (n) => Number.isSafeInteger(n) && n! > 0,
+        ) ||
+        maxCostCents! > dailyBudgetCents!
+      ) {
+        throw Error('Set positive generation limits and a budget covering at least one image.');
+      }
+      const queue = new sqs.Queue(this, 'ImageQueue', {
+        visibilityTimeout: cdk.Duration.minutes(30),
+        retentionPeriod: cdk.Duration.hours(1),
+        enforceSSL: true,
+      });
+      queue.grantSendMessages(this.apiFunction);
+      this.apiFunction.addEnvironment('IMAGE_GENERATION_QUEUE_URL', queue.queueUrl);
+      this.apiFunction.addEnvironment('IMAGE_GENERATION_DAILY_USER_LIMIT', String(dailyUserLimit));
+      this.apiFunction.addEnvironment(
+        'IMAGE_GENERATION_DAILY_BUDGET_CENTS',
+        String(dailyBudgetCents),
+      );
+      this.apiFunction.addEnvironment('IMAGE_GENERATION_MAX_COST_CENTS', String(maxCostCents));
+      const entry = path.join(path.dirname(resolveDefaultApiEntry()), 'imageWorker.ts');
+      const code =
+        props.apiCode ??
+        lambda.Code.fromAsset(path.dirname(entry), {
+          assetHashType: cdk.AssetHashType.OUTPUT,
+          bundling: {
+            image: lambda.Runtime.NODEJS_24_X.bundlingImage,
+            local: {
+              tryBundle(outputDir: string) {
+                esbuild.buildSync({
+                  entryPoints: [entry],
+                  bundle: true,
+                  platform: 'node',
+                  target: 'node24',
+                  format: 'cjs',
+                  minify: true,
+                  outfile: path.join(outputDir, 'index.js'),
+                });
+                return true;
+              },
+            },
+          },
+        });
+      const worker = new lambda.Function(this, 'ImageWorker', {
+        runtime: lambda.Runtime.NODEJS_24_X,
+        architecture: lambda.Architecture.ARM_64,
+        handler: 'index.handler',
+        code,
+        memorySize: 1024,
+        timeout: cdk.Duration.minutes(5),
+        environment: {
+          TABLE_NAME: this.table.tableName,
+          MEDIA_BUCKET_NAME: this.mediaBucket.bucketName,
+          OPENAI_SECRET_ARN: openAiSecretArn,
+        },
+      });
+      worker.addEventSource(new SqsEventSource(queue, { batchSize: 1 }));
+      worker.addToRolePolicy(
+        new iam.PolicyStatement({
+          actions: ['secretsmanager:GetSecretValue'],
+          resources: [openAiSecretArn],
+        }),
+      );
+      worker.addToRolePolicy(
+        new iam.PolicyStatement({
+          actions: [
+            'dynamodb:GetItem',
+            'dynamodb:PutItem',
+            'dynamodb:UpdateItem',
+            'dynamodb:DeleteItem',
+          ],
+          resources: [this.table.tableArn],
+        }),
+      );
+      worker.addToRolePolicy(
+        new iam.PolicyStatement({
+          actions: ['s3:GetObject', 's3:PutObject', 's3:DeleteObject'],
+          resources: [this.mediaBucket.bucketArn + '/media/*'],
+        }),
+      );
+    }
 
     this.httpApi.addRoutes({
       path: '/api/{proxy+}',
@@ -625,8 +700,6 @@ export class VideoStorytellerStack extends cdk.Stack {
     new cdk.CfnOutput(this, 'CognitoDomainUrl', {
       value: this.userPoolDomain.baseUrl(),
     });
-    new cdk.CfnOutput(this, 'IconfinderSecretArn', {
-      value: this.iconfinderSecret.secretArn,
-    });
+
   }
 }

@@ -41,7 +41,6 @@ function createHarness() {
     authVerifier,
     storyStore,
     mediaStore,
-    iconfinderCredentialsProvider: { async getCredentials() { return null; } },
     allowedOrigins: ['https://app.test'],
     publicApiOrigin: 'http://api.test',
     mediaBucketName: 'vs-test-media-bucket',

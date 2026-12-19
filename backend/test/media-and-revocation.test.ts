@@ -42,7 +42,6 @@ function createTestEnv(options: {
     authVerifier,
     storyStore,
     mediaStore,
-    iconfinderCredentialsProvider: { async getCredentials() { return null; } },
     allowedOrigins: ['https://app.test'],
     publicApiOrigin: 'http://api.test',
     mediaUrlTtlSeconds: options.mediaUrlTtlSeconds ?? 300,
@@ -629,7 +628,6 @@ describe('media upload, validation, expiry, byte-range serving, and VS-13 unpubl
   it('VS-13: revokes public media per-story immediately on unpublish while keeping shared published stories and owner access intact', async () => {
     const running = await startLocalServer({
       port: 0,
-      enableIconfinderFixture: false,
       allowedOrigins: ['http://127.0.0.1:3000'],
       publicMediaRedirectTtlSeconds: 60,
     });

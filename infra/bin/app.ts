@@ -39,7 +39,6 @@ const app = new cdk.App();
 
 const stage = parseStage(readOptionalContext(app, 'stage'));
 const googleOAuthSecretArn = readOptionalContext(app, 'googleOAuthSecretArn');
-const iconfinderSecretArn = readOptionalContext(app, 'iconfinderSecretArn');
 const customDomainName = readOptionalContext(app, 'customDomainName');
 const cognitoDomainPrefix = readOptionalContext(app, 'cognitoDomainPrefix');
 const apiEntry = readOptionalContext(app, 'apiEntry');
@@ -55,7 +54,10 @@ new VideoStorytellerStack(app, `VideoStoryteller-${stage}`, {
   stage,
   description: `Video Storyteller AWS serverless infrastructure (${stage})`,
   googleOAuthSecretArn,
-  iconfinderSecretArn,
+  openAiSecretArn: readOptionalContext(app,'openAiSecretArn'),
+  dailyUserLimit: Number(readOptionalContext(app,'dailyUserLimit')),
+  dailyBudgetCents: Number(readOptionalContext(app,'dailyBudgetCents')),
+  maxCostCents: Number(readOptionalContext(app,'maxCostCents')),
   customDomainName,
   cognitoDomainPrefix,
   apiEntry,

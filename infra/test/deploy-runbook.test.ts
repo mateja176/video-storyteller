@@ -19,7 +19,6 @@ export DEPLOY_STATE_DIR=$PWD/video-storyteller/$ACCOUNT_ID/$REGION/$STAGE
 export OUTPUTS_FILE=$DEPLOY_STATE_DIR/outputs.json RELEASE_ARCHIVE_DIR=$DEPLOY_STATE_DIR/releases
 base=arn:aws:secretsmanager:$REGION:$ACCOUNT_ID:secret:video-storyteller/$STAGE
 GOOGLE_SECRET_ARN=$base/google-oauth-AbCd12
-ICONFINDER_SECRET_ARN=$base/iconfinder-XyZ456
 caller=$ACCOUNT_ID
 fail=none
 mkdir -p infra build/static
@@ -60,9 +59,8 @@ for (const [name, change] of Object.entries({
   stage: 'GOOGLE_SECRET_ARN=${GOOGLE_SECRET_ARN/prod/dev}',
   region: 'GOOGLE_SECRET_ARN=${GOOGLE_SECRET_ARN/us-east-1/us-west-2}',
   account: 'GOOGLE_SECRET_ARN=${GOOGLE_SECRET_ARN/123456789012/111111111111}',
-  suffix: 'ICONFINDER_SECRET_ARN=${ICONFINDER_SECRET_ARN%-*}',
-  duplicate: 'ICONFINDER_SECRET_ARN=$GOOGLE_SECRET_ARN',
-  swapped: 'tmp=$GOOGLE_SECRET_ARN; GOOGLE_SECRET_ARN=$ICONFINDER_SECRET_ARN; ICONFINDER_SECRET_ARN=$tmp',
+  suffix: 'GOOGLE_SECRET_ARN=${GOOGLE_SECRET_ARN%-*}',
+  provider: 'GOOGLE_SECRET_ARN=$base/other-AbCd12',
 })) {
   it('blocks synthesis and deployment on invalid ' + name, () => {
     run(change + '; deploy_stack', false, []);

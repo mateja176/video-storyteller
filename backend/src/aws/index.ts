@@ -31,9 +31,3 @@ export {
   type S3MediaStoreOptions,
   type S3PresignCommand,
 } from './s3MediaStore.ts';
-export {
-  DEFAULT_SECRET_CACHE_TTL_MS,
-  SecretsManagerIconfinderCredentialsProvider,
-  type SecretsManagerClientLike,
-  type SecretsManagerIconfinderOptions,
-} from './secretsManagerIconfinder.ts';

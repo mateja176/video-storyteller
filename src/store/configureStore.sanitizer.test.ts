@@ -25,7 +25,7 @@ const withNodeEnv = (nodeEnv: string, fn: () => void): void => {
 };
 
 describe('LogRocket sanitizers', () => {
-  it('redacts IconFinder and OAuth tokens from actions and state', () => {
+  it('redacts OAuth tokens from actions and state', () => {
     const action = sanitizeLogRocketAction({
       type: 'libraryImages/fetch/request',
       payload: {
@@ -193,7 +193,7 @@ describe('LogRocket sanitizers', () => {
   it('strips Authorization headers from network requests', () => {
     const request = sanitizeLogRocketNetworkRequest({
       reqId: '1',
-      url: 'https://example.test/api/iconfinder/search?query=cat',
+      url: 'https://example.test/api/media?kind=image',
       headers: {
         Authorization: 'Bearer synthetic-bearer-token',
         Accept: 'application/json',
@@ -204,7 +204,7 @@ describe('LogRocket sanitizers', () => {
     expect(request.headers.Authorization).toBe('[redacted]');
     expect(request.headers.Accept).toBe('application/json');
     expect(request.url).toBe(
-      'https://example.test/api/iconfinder/search?query=cat',
+      'https://example.test/api/media?kind=image',
     );
   });
 });

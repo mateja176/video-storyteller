@@ -1,26 +1,23 @@
 import { DynamoDBClient } from '@aws-sdk/client-dynamodb';
 import { S3Client } from '@aws-sdk/client-s3';
-import { SecretsManagerClient } from '@aws-sdk/client-secrets-manager';
 import { DynamoDBDocumentClient } from '@aws-sdk/lib-dynamodb';
+import { awsGeneration } from './aws/generation.ts';
 import type { Hono } from 'hono';
 import { handle } from 'hono/aws-lambda';
-import { createApp, type CreateAppOptions } from './app.ts';
+import { createApp } from './app.ts';
 import {
   CognitoAuthVerifier,
   DynamoStoryStore,
   S3MediaStore,
-  SecretsManagerIconfinderCredentialsProvider,
   type CognitoJwtVerifierLike,
   type DynamoDocumentClientLike,
   type DynamoMediaClientLike,
   type PresignS3UrlFn,
   type S3ClientLike,
-  type SecretsManagerClientLike,
 } from './aws/index.ts';
 import { defaultSafeLogger, parseAllowedOrigins } from './http.ts';
 import type {
   AuthVerifier,
-  IconfinderCredentialsProvider,
   MediaStore,
   SafeLogger,
   StoryStore,
@@ -31,7 +28,6 @@ export interface LambdaEnv {
   MEDIA_BUCKET_NAME?: string;
   COGNITO_USER_POOL_ID?: string;
   COGNITO_CLIENT_ID?: string;
-  ICONFINDER_SECRET_ARN?: string;
   ALLOWED_ORIGINS?: string;
   PUBLIC_API_ORIGIN?: string;
   MEDIA_URL_TTL_SECONDS?: string;
@@ -44,13 +40,10 @@ export interface LambdaAppDependencies {
   authVerifier?: AuthVerifier;
   storyStore?: StoryStore;
   mediaStore?: MediaStore;
-  iconfinderCredentialsProvider?: IconfinderCredentialsProvider;
   dynamoDocClient?: DynamoDocumentClientLike & DynamoMediaClientLike;
   s3Client?: S3ClientLike;
   presignUrl?: PresignS3UrlFn;
-  secretsManagerClient?: SecretsManagerClientLike;
   jwtVerifier?: CognitoJwtVerifierLike;
-  iconfinder?: CreateAppOptions['iconfinder'];
   now?: () => number;
   logger?: SafeLogger;
 }
@@ -128,26 +121,14 @@ export function createLambdaApp(
           clientId: requireEnv(env, 'COGNITO_CLIENT_ID'),
         }));
 
-  const iconfinderSecretArn = env.ICONFINDER_SECRET_ARN?.trim() || undefined;
-  const iconfinderCredentialsProvider =
-    deps.iconfinderCredentialsProvider ??
-    new SecretsManagerIconfinderCredentialsProvider({
-      secretArn: iconfinderSecretArn,
-      client:
-        deps.secretsManagerClient ??
-        (iconfinderSecretArn ? new SecretsManagerClient({}) : undefined),
-      now,
-      logger,
-    });
-
   // Never fall back to localhost origins in Lambda when ALLOWED_ORIGINS is empty.
   const allowedOrigins = parseAllowedOrigins(env.ALLOWED_ORIGINS, []);
 
   return createApp({
+    generation: awsGeneration(env),
     authVerifier,
     storyStore,
     mediaStore,
-    iconfinderCredentialsProvider,
     allowedOrigins,
     publicApiOrigin: env.PUBLIC_API_ORIGIN?.trim() || undefined,
     mediaBucketName,
@@ -156,7 +137,6 @@ export function createLambdaApp(
       env.PUBLIC_MEDIA_REDIRECT_TTL_SECONDS,
     ),
     uploadUrlTtlSeconds: parsePositiveIntEnv(env.UPLOAD_URL_TTL_SECONDS),
-    iconfinder: deps.iconfinder,
     now,
     logger,
   });

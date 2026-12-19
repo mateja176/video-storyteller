@@ -12,7 +12,6 @@ Required tools and external accounts:
 - Node.js 24 (`24.24.0` in `.nvmrc`), npm 11+, AWS CLI v2, `jq`, and `curl`.
 - AWS CLI credentials targeting the intended AWS account.
 - A Google Cloud project with a configured OAuth Consent Screen (published, or with tester Google accounts added under **Test users**; otherwise Google returns `403 access_denied`) and an OAuth 2.0 **Web application** client.
-- IconFinder API v3 OAuth client credentials (for `/api/iconfinder/search`).
 
 From the repository root, install dependencies and compile the CDK app:
 
@@ -97,9 +96,9 @@ verify_aws_target && (cd infra && npx cdk bootstrap "aws://${ACCOUNT_ID}/${REGIO
 
 ## 2. Create Prepopulated Secrets Before Deployment
 
-Create and populate both Secrets Manager secrets in `$REGION` **before** deploying the stack.
+Create and populate the Google OAuth secret in `$REGION` **before** deploying the stack.
 
-- **Do not use CDK-generated placeholder secrets.** `GoogleIdentityProvider` resolves `{{resolve:secretsmanager:...}}` only at CloudFormation create/update time. Updating a placeholder secret afterward with `aws secretsmanager put-secret-value` does not update Cognito (Google sign-in fails with `invalid_client`), and `GoogleOAuthSecretArn` is not exported as a stack output. (`IconfinderSecret` is read at Lambda runtime with a 5-minute valid-only cache, but pre-creating both keeps deployment atomic.)
+- **Do not use CDK-generated placeholder secrets.** `GoogleIdentityProvider` resolves `{{resolve:secretsmanager:...}}` only at CloudFormation create/update time. Updating a placeholder secret afterward with `aws secretsmanager put-secret-value` does not update Cognito (Google sign-in fails with `invalid_client`), and `GoogleOAuthSecretArn` is not exported as a stack output.
 - **Keep secret values out of command history, process arguments, logs, and Git.** Never pass `--secret-string '{"clientId":...}'` on the command line or store credentials in the repository.
 
 Define the secret helper and ARN guard. The helper reads credentials silently via stdin, writes JSON into a `0600` temporary file inside `$DEPLOY_STATE_DIR`, uploads via `file://`, and deletes the file on exit:
@@ -148,7 +147,6 @@ verify_secret_arn() {
   local name
   case "$label" in
     GOOGLE_SECRET_ARN) name=google-oauth ;;
-    ICONFINDER_SECRET_ARN) name=iconfinder ;;
     *) return 1 ;;
   esac
   local pattern="^arn:aws[a-z-]*:secretsmanager:${REGION}:${ACCOUNT_ID}:secret:video-storyteller/${STAGE}/${name}-[A-Za-z0-9]{6}$"
@@ -159,19 +157,25 @@ verify_secret_arn() {
 }
 ```
 
-Use the exact secret names below. The deployment guard checks the account, region, stage, provider and six-character ARN suffix. If a secret already exists, retrieve its complete ARN instead of recreating it.
+Use the exact Google secret name below. The deployment guard checks the account, region, stage, provider and six-character ARN suffix. If a secret already exists, retrieve its complete ARN instead of recreating it.
 
 ```bash
 verify_aws_target \
   && GOOGLE_SECRET_ARN=$(create_oauth_secret \
     "video-storyteller/${STAGE}/google-oauth" \
     "Google OAuth credentials for Cognito Hosted UI") \
-  && ICONFINDER_SECRET_ARN=$(create_oauth_secret \
-    "video-storyteller/${STAGE}/iconfinder" \
-    "IconFinder API v3 credentials for Lambda proxy") \
-  && verify_secret_arn GOOGLE_SECRET_ARN "$GOOGLE_SECRET_ARN" \
-  && verify_secret_arn ICONFINDER_SECRET_ARN "$ICONFINDER_SECRET_ARN"
+  && verify_secret_arn GOOGLE_SECRET_ARN "$GOOGLE_SECRET_ARN"
 ```
+
+### Optional image generation
+
+Leave `OPENAI_SECRET_ARN` unset to deploy with uploads alone. The signed-in capabilities endpoint returns `{"enabled":false}`. No generation queue, worker or provider secret permission is created.
+
+Before enabling paid calls, confirm model access and [current pricing](https://developers.openai.com/api/docs/pricing). Store a JSON object with the field `apiKey` in Secrets Manager under `video-storyteller/<stage>/openai`. Set `OPENAI_SECRET_ARN` to its full ARN. Never put the key in a CDK argument or browser variable.
+
+Set positive integers for `DAILY_USER_LIMIT` (jobs per author), `DAILY_BUDGET_CENTS` (shared daily allowance in US cents) and `MAX_COST_CENTS` (conservative upper bound per job). Include prompt and reference input plus one 1024×1024 medium PNG from `gpt-image-2.6-flare`. Keep the same settings for synth, deployment and rollback. The allowance bounds reserved costs, not the provider invoice. Recheck the bound when prices change. Leave generation disabled without an approved allowance.
+
+The API reserves both allowances atomically on submission by UTC date. Failed jobs retain their reservation. The queue contains only owner and job IDs. The worker removes the prompt from the job when it claims it and sends the description and optional reference to OpenAI. Job records expire after two days via DynamoDB TTL. Generated images follow the usual library retention rules. Removing the ARN and redeploying disables new jobs and deletes the queue. Drain pending jobs first.
 
 ## 3. Deploy the Infrastructure Stack
 
@@ -195,13 +199,14 @@ deploy_stack() {
     umask 077
     verify_aws_target || exit 1
     verify_secret_arn GOOGLE_SECRET_ARN "$GOOGLE_SECRET_ARN" || exit 1
-    verify_secret_arn ICONFINDER_SECRET_ARN "$ICONFINDER_SECRET_ARN" || exit 1
 
     local context_args=(
       -c "stage=${STAGE}"
       -c "googleOAuthSecretArn=${GOOGLE_SECRET_ARN}"
-      -c "iconfinderSecretArn=${ICONFINDER_SECRET_ARN}"
     )
+    if [[ -n "${OPENAI_SECRET_ARN:-}" ]]; then
+      context_args+=(-c "openAiSecretArn=$OPENAI_SECRET_ARN" -c "dailyUserLimit=${DAILY_USER_LIMIT:?}" -c "dailyBudgetCents=${DAILY_BUDGET_CENTS:?}" -c "maxCostCents=${MAX_COST_CENTS:?}")
+    fi
     if [[ -n "${COGNITO_DOMAIN_PREFIX:-}" ]]; then
       context_args+=(-c "cognitoDomainPrefix=${COGNITO_DOMAIN_PREFIX}")
     fi
@@ -380,10 +385,10 @@ Both endpoints must return `401` JSON with `Cache-Control: no-store`:
 
 ```bash
 curl -sSi "${DIST_URL}/api/me"
-curl -sSi "${DIST_URL}/api/iconfinder/search?query=camera"
+curl -sSi "${DIST_URL}/api/image-generation"
 ```
 
-### Author Checks (Sign-In, Profile, IconFinder, Uploads, Publish)
+### Author Checks (Sign-In, Profile, Generation availability, Uploads, Publish)
 
 1. Open `${DIST_URL}` in a browser and sign in with Google. Confirm Cognito redirects to `${DIST_URL}/auth/callback`, completes PKCE without OAuth state errors, and returns to `/`.
 2. Copy the Cognito ID token from an authenticated `/api/*` request header in DevTools, read it silently without recording it in history, and pass it to `curl` via stdin (`-K -`) so it stays out of process arguments:
@@ -396,7 +401,7 @@ printf 'header = "Authorization: Bearer %s"\n' "$ID_TOKEN" \
   | curl -sSi -K - "${DIST_URL}/api/me"
 
 printf 'header = "Authorization: Bearer %s"\n' "$ID_TOKEN" \
-  | curl -sSi -K - "${DIST_URL}/api/iconfinder/search?query=camera&count=5"
+  | curl -sSi -K - "${DIST_URL}/api/image-generation"
 
 unset ID_TOKEN
 ```
@@ -404,7 +409,7 @@ unset ID_TOKEN
 Expect:
 
 - `/api/me`: `200` JSON with `Cache-Control: no-store` and only the five sanitized profile fields (`uid`, `displayName`, `email`, `phoneNumber`, `photoURL`).
-- `/api/iconfinder/search`: `200` JSON with `Cache-Control: no-store` and no credential fields.
+- `/api/image-generation`: `200` JSON with `Cache-Control: no-store` and no credential fields.
 
 3. In the browser as the signed-in author:
    - Upload an image at `/images/upload` and an audio track on Canvas. Confirm direct S3 `PUT`, `POST /api/media/complete`, thumbnail rendering, and audio playback/seeking (`206 Partial Content`) succeed.

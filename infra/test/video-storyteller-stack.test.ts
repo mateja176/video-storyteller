@@ -23,8 +23,6 @@ const TEST_STUB_CODE = lambda.Code.fromInline(
 
 const SAMPLE_GOOGLE_SECRET_ARN =
   'arn:aws:secretsmanager:us-east-1:111122223333:secret:video-storyteller/prod/google-oauth-AbCdEf';
-const SAMPLE_ICONFINDER_SECRET_ARN =
-  'arn:aws:secretsmanager:us-east-1:111122223333:secret:video-storyteller/prod/iconfinder-ZyXwVu';
 
 function synthStack(
   overrides: Partial<VideoStorytellerStackProps> & { stage: 'dev' | 'prod' },
@@ -108,7 +106,6 @@ function auditAllIamPolicies(
     tableLogicalId: string;
     mediaBucketLogicalId: string;
     frontendBucketLogicalId: string;
-    iconfinderSecretRef: string;
   },
 ): void {
   const resources = getResources(json);
@@ -129,11 +126,9 @@ function auditAllIamPolicies(
     's3:PutObject',
     's3:DeleteObject',
   ]);
-  const allowedSecretsActions = new Set(['secretsmanager:GetSecretValue']);
 
   const seenDynamo = new Set<string>();
   const seenS3 = new Set<string>();
-  const seenSecrets = new Set<string>();
 
   for (const [policyId, res] of iamPolicies) {
     const doc = res.Properties?.PolicyDocument as
@@ -204,20 +199,6 @@ function auditAllIamPolicies(
               `S3 resource "${rendered}" must be scoped strictly to MediaBucket /media/*`,
             );
           }
-        } else if (action.startsWith('secretsmanager:')) {
-          assert.ok(
-            allowedSecretsActions.has(action),
-            `Unexpected Secrets Manager action "${action}" in ${policyId}`,
-          );
-          seenSecrets.add(action);
-          for (const rendered of renderedResources) {
-            assert.notEqual(rendered, '*', `Wildcard resource on ${action}`);
-            assert.equal(
-              rendered,
-              expected.iconfinderSecretRef,
-              `Secrets Manager resource "${rendered}" must be scoped strictly to IconfinderSecret`,
-            );
-          }
         } else {
           assert.fail(`Unexpected IAM action "${action}" in ${policyId}`);
         }
@@ -235,11 +216,7 @@ function auditAllIamPolicies(
     allowedS3Actions,
     'All expected S3 Media least-privilege actions must be granted',
   );
-  assert.deepEqual(
-    seenSecrets,
-    allowedSecretsActions,
-    'secretsmanager:GetSecretValue must be granted',
-  );
+
 }
 
 describe('VideoStorytellerStack security, architecture, and IAM invariants', () => {
@@ -247,7 +224,6 @@ describe('VideoStorytellerStack security, architecture, and IAM invariants', () 
   const prod = synthStack({
     stage: 'prod',
     googleOAuthSecretArn: SAMPLE_GOOGLE_SECRET_ARN,
-    iconfinderSecretArn: SAMPLE_ICONFINDER_SECRET_ARN,
     customDomainName: 'stories.example.com',
     extraCorsOrigins: ['https://preview.example.com/'],
   });
@@ -658,7 +634,6 @@ describe('VideoStorytellerStack security, architecture, and IAM invariants', () 
           MEDIA_BUCKET_NAME: Match.anyValue(),
           COGNITO_USER_POOL_ID: Match.anyValue(),
           COGNITO_CLIENT_ID: Match.anyValue(),
-          ICONFINDER_SECRET_ARN: Match.anyValue(),
           ALLOWED_ORIGINS: Match.anyValue(),
           PUBLIC_API_ORIGIN: Match.anyValue(),
           MEDIA_URL_TTL_SECONDS: '300',
@@ -684,7 +659,6 @@ describe('VideoStorytellerStack security, architecture, and IAM invariants', () 
         'ALLOWED_ORIGINS',
         'COGNITO_CLIENT_ID',
         'COGNITO_USER_POOL_ID',
-        'ICONFINDER_SECRET_ARN',
         'MEDIA_BUCKET_NAME',
         'MEDIA_URL_TTL_SECONDS',
         'PUBLIC_API_ORIGIN',
@@ -705,12 +679,11 @@ describe('VideoStorytellerStack security, architecture, and IAM invariants', () 
       PayloadFormatVersion: '2.0',
     });
 
-    // Prod imports both secrets instead of creating placeholder Secrets Manager resources
+    // Prod imports the Google secret instead of creating placeholder Secrets Manager resources
     prod.template.resourceCountIs('AWS::SecretsManager::Secret', 0);
     prod.template.hasResourceProperties('AWS::Lambda::Function', {
       Environment: {
         Variables: Match.objectLike({
-          ICONFINDER_SECRET_ARN: SAMPLE_ICONFINDER_SECRET_ARN,
           PUBLIC_API_ORIGIN: 'https://stories.example.com',
         }),
       },
@@ -733,17 +706,12 @@ describe('VideoStorytellerStack security, architecture, and IAM invariants', () 
       'AWS::S3::Bucket',
       'FrontendBucket',
     );
-    const devSecretId = findLogicalIdByPathPrefix(
-      dev.json,
-      'AWS::SecretsManager::Secret',
-      'IconfinderSecret',
-    );
+
 
     auditAllIamPolicies(dev.json, {
       tableLogicalId: devTableId,
       mediaBucketLogicalId: devMediaId,
       frontendBucketLogicalId: devFrontendId,
-      iconfinderSecretRef: `\${Ref:${devSecretId}}`,
     });
 
     const prodTableId = findLogicalIdByPathPrefix(
@@ -766,11 +734,10 @@ describe('VideoStorytellerStack security, architecture, and IAM invariants', () 
       tableLogicalId: prodTableId,
       mediaBucketLogicalId: prodMediaId,
       frontendBucketLogicalId: prodFrontendId,
-      iconfinderSecretRef: SAMPLE_ICONFINDER_SECRET_ARN,
     });
   });
 
-  it('exports all 10 required CfnOutputs', () => {
+  it('exports all 9 required CfnOutputs', () => {
     const expectedOutputs = [
       'DistributionUrl',
       'DistributionId',
@@ -781,7 +748,6 @@ describe('VideoStorytellerStack security, architecture, and IAM invariants', () 
       'CognitoUserPoolId',
       'CognitoClientId',
       'CognitoDomainUrl',
-      'IconfinderSecretArn',
     ];
 
     for (const variant of [dev, prod]) {
@@ -998,7 +964,6 @@ describe('VideoStorytellerStack security, architecture, and IAM invariants', () 
         '  MEDIA_BUCKET_NAME: "test-media-bucket",',
         '  COGNITO_USER_POOL_ID: "us-east-1_TestPool",',
         '  COGNITO_CLIENT_ID: "test-client-id",',
-        '  ICONFINDER_SECRET_ARN: "arn:aws:secretsmanager:us-east-1:111122223333:secret:test-123456",',
         '  ALLOWED_ORIGINS: "https://d111111abcdef8.cloudfront.net",',
         '  PUBLIC_API_ORIGIN: "https://d111111abcdef8.cloudfront.net",',
         '  AWS_REGION: "us-east-1",',
@@ -1236,3 +1201,43 @@ function assertZeroExternalNonBuiltinImports(
     `${label} must only import Node.js built-in modules, found: ${nonBuiltins.join(', ')}`,
   );
 }
+
+it('isolates optional image generation and rejects incomplete budgets or mismatched secrets', () => {
+  const stage = 'dev' as const;
+  const config = {
+    stage,
+    env: { region: 'eu-central-1', account: '111122223333' },
+    openAiSecretArn:
+      'arn:aws:secretsmanager:eu-central-1:111122223333:secret:video-storyteller/dev/openai-ABC123',
+    dailyBudgetCents: 100,
+    dailyUserLimit: 2,
+    maxCostCents: 50,
+  };
+  const off = synthStack({ stage });
+  off.template.resourceCountIs('AWS::SQS::Queue', 0);
+  assert.doesNotMatch(JSON.stringify(off.json), /OPENAI_SECRET_ARN|ICONFINDER/i);
+  assert.throws(
+    () => synthStack({ ...config, dailyBudgetCents: 0 }),
+    /positive generation limits/,
+  );
+  assert.throws(() => synthStack({ ...config, stage: 'prod' }), /Invalid OpenAI/);
+  const { template } = synthStack(config);
+  template.resourceCountIs('AWS::SQS::Queue', 1);
+  template.hasResourceProperties('AWS::Lambda::EventSourceMapping', { BatchSize: 1 });
+  const functions = Object.values(template.findResources('AWS::Lambda::Function'));
+  const api = functions.find((f) => f.Properties.Environment?.Variables.COGNITO_CLIENT_ID)!;
+  const worker = functions.find((f) => f.Properties.Environment?.Variables.OPENAI_SECRET_ARN)!;
+  assert.equal(api.Properties.Environment.Variables.OPENAI_SECRET_ARN, undefined);
+  assert.ok(api.Properties.Environment.Variables.IMAGE_GENERATION_QUEUE_URL);
+  assert.equal(
+    worker.Properties.Environment.Variables.OPENAI_SECRET_ARN,
+    config.openAiSecretArn,
+  );
+  const policies = Object.values(template.findResources('AWS::IAM::Policy'));
+  const readers = policies.filter((p) =>
+    JSON.stringify(p).includes('secretsmanager:GetSecretValue'),
+  );
+  assert.equal(readers.length, 1);
+  assert.match(JSON.stringify(readers[0].Properties.Roles), /ImageWorker/);
+  assert.ok(JSON.stringify(readers[0]).includes(config.openAiSecretArn));
+});

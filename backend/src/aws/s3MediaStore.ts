@@ -583,25 +583,35 @@ export class S3MediaStore implements MediaStore {
     return true;
   }
 
+  async readyImage(ownerId: string, assetId: string, ttlSeconds: number) {
+    const record = await this.readAsset('image', assetId);
+    if (!record || record.ownerId !== ownerId || record.status !== 'ready') return;
+    const signed = await this.createDownloadUrl({
+      ownerId,
+      kind: 'image',
+      assetId,
+      ttlSeconds,
+    });
+    return toPublicMediaItem(record, signed.url);
+  }
+
+  private async readAsset(kind: MediaKind, assetId: string) {
+    const output = (await this.docClient.send(
+      new GetCommand({
+        TableName: this.tableName,
+        Key: { PK: mediaPk(kind, assetId), SK: MEDIA_SK },
+        ConsistentRead: true,
+      }),
+    )) as GetCommandOutput;
+    return output.Item ? parseMediaItemRecord(output.Item) : undefined;
+  }
+
   async getAssetAccessStatus(params: {
     requesterId: string;
     kind: MediaKind;
     assetId: string;
   }): Promise<MediaOwnershipStatus> {
-    const output = (await this.docClient.send(
-      new GetCommand({
-        TableName: this.tableName,
-        Key: {
-          PK: mediaPk(params.kind, params.assetId),
-          SK: MEDIA_SK,
-        },
-      }),
-    )) as GetCommandOutput;
-
-    if (!output.Item) {
-      return 'not_found';
-    }
-    const record = parseMediaItemRecord(output.Item as Record<string, unknown>);
+    const record = await this.readAsset(params.kind, params.assetId);
     if (!record || this.isExpiredPending(record)) {
       return 'not_found';
     }

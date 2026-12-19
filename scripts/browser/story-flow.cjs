@@ -1,9 +1,9 @@
 async function storyFlow(
   page,
-  { origin, apiOrigin, iconfinderOrigin, artifacts, audioDuration, fixtures },
+  { origin, apiOrigin, artifacts, audioDuration, fixtures },
 ) {
   const report = [];
-  const allowedOrigins = [origin, apiOrigin, iconfinderOrigin].filter(Boolean);
+  const allowedOrigins = [origin, apiOrigin].filter(Boolean);
   const uploadHooks = {
     failNextUpload: false,
     delayNextUploadMs: 0,
@@ -149,6 +149,7 @@ async function storyFlow(
       .locator('.main-menu [role=button][aria-disabled=true]')
       .filter({ hasText: /^Save$/ })
       .waitFor();
+    await page.waitForFunction(() => window.onbeforeunload === null);
   }
 
   async function dashboard() {
@@ -216,7 +217,7 @@ async function storyFlow(
   }
 
   async function openImagesDrawer() {
-    const searchInput = page.locator('#image-library-search');
+    const searchInput = page.locator('#image-library');
     if (!(await searchInput.isVisible())) {
       await toggleImagesButton.click();
       await searchInput.waitFor({ state: 'visible' });
@@ -227,7 +228,7 @@ async function storyFlow(
     await openImagesDrawer();
     const uploadedThumb = page.locator('.right-drawer img[alt="scene.png"]');
     if (!(await uploadedThumb.isVisible())) {
-      await page.getByText('Uploaded images', { exact: true }).click();
+      await page.getByText('My images', { exact: true }).click();
     }
     await waitForDecodedImage(page, uploadedThumb);
     await uploadedThumb.dragTo(page.locator('.canvas-wrapper > div').first(), {
@@ -407,7 +408,21 @@ async function storyFlow(
     // -------------------------------------------------------------------------
     await storyLink(first).click();
     await page.waitForURL(firstUrl);
+    const configUrl = apiOrigin + '/api/image-generation';
+    await page.route(
+      configUrl,
+      (route) =>
+        route.fulfill({
+          headers: { 'Access-Control-Allow-Origin': origin },
+          json: { enabled: false },
+        }),
+      { times: 1 },
+    );
+    const disabled = page.waitForResponse(configUrl);
     await openImagesDrawer();
+    await disabled;
+    if (await page.locator('#image-prompt').count()) throw Error('Disabled generation is visible');
+
     await page
       .getByRole('link', { name: 'Upload your first images', exact: true })
       .click();
@@ -699,68 +714,63 @@ async function storyFlow(
     );
 
     // -------------------------------------------------------------------------
-    // Scenario 3 (VS-12): IconFinder Search & Secret Isolation
-    // -------------------------------------------------------------------------
+    // Scenario 3 (VS-46)
     await openImagesDrawer();
-    const iconfinderResponsePromise = page.waitForResponse(
-      (res) =>
-        res.request().method() === 'GET' &&
-        res.url().startsWith(`${apiOrigin}/api/iconfinder/search`) &&
-        res.url().includes('query=rocket'),
-    );
-    await page.locator('#image-library-search').fill('rocket');
-    const iconfinderResponse = await iconfinderResponsePromise;
-    if (iconfinderResponse.status() !== 200) {
-      throw new Error(
-        `IconFinder search failed with status ${iconfinderResponse.status()}`,
-      );
-    }
-    const iconfinderText = await iconfinderResponse.text();
-    if (
-      iconfinderText.includes('local-iconfinder-client-secret') ||
-      iconfinderText.includes('fixture-oauth-token-')
-    ) {
-      throw new Error('IconFinder secret leaked in API search response');
-    }
-
-    const fixtureIconThumb = page
-      .locator(`.right-drawer img[src^="${iconfinderOrigin}/assets/"]`)
-      .first();
-    await waitForDecodedImage(page, fixtureIconThumb);
-    await fixtureIconThumb.dragTo(
-      page.locator('.canvas-wrapper > div').first(),
-      {
-        targetPosition: { x: 560, y: 260 },
-      },
-    );
-    await waitForDecodedImage(
-      page,
-      page
-        .locator(`.canvas-wrapper img[src^="${iconfinderOrigin}/assets/"]`)
-        .first(),
-    );
+    const drawer = page.locator('.right-drawer');
+    const prompt = drawer.getByLabel('Describe your image');
+    await prompt.fill('A red rocket');
+    const panel = drawer.locator('#image-library');
+    if (await panel.evaluate((el) => el.scrollWidth > el.clientWidth + 1))
+      throw Error('Image controls overflow the drawer');
+    await drawer.locator('#image-style').selectOption('watercolor');
+    const transparent = drawer.getByRole('checkbox', { name: 'Transparent background' });
+    await transparent.uncheck();
+    const submission = page.waitForRequest((r) => r.url() === configUrl && r.method() === 'POST');
+    await drawer.getByRole('button', { name: 'Generate image' }).click();
+    const payload = (await submission).postDataJSON();
+    if (payload.style !== 'watercolor' || payload.transparent !== false)
+      throw Error('Image options were lost');
+    const generated = drawer.locator('img[alt^="Illustration-"]');
+    await waitForDecodedImage(page, generated.first());
+    await page.screenshot({ path: artifacts + '/generated-library.png' });
+    const firstName = await generated.first().getAttribute('alt');
+    await drawer.getByRole('button', { name: 'Refine ' + firstName }).click();
+    await drawer.getByLabel('Describe your changes').fill('Make the rocket blue');
+    await drawer.getByRole('button', { name: 'Create variation' }).click();
+    await generated.nth(1).waitFor();
+    const variation = generated.first();
+    await waitForDecodedImage(page, variation);
+    const name = await variation.getAttribute('alt');
+    if (name === firstName) throw Error('Expected a new image');
+    await variation.dragTo(page.locator('.canvas-wrapper > div').first(), {
+      targetPosition: { x: 560, y: 260 },
+    });
+    const placed = page.locator('.canvas-wrapper img[alt="' + name + '"]').first();
+    await waitForDecodedImage(page, placed);
     await saveCurrentStory();
-
-    const anonymousIconfinder = await page.evaluate(async (apiBase) => {
-      const res = await fetch(`${apiBase}/api/iconfinder/search?query=rocket`);
-      return { status: res.status, body: await res.text() };
-    }, apiOrigin);
-    if (anonymousIconfinder.status !== 401) {
-      throw new Error(
-        `Expected 401 for anonymous IconFinder search, got ${anonymousIconfinder.status}`,
-      );
-    }
-    if (
-      anonymousIconfinder.body.includes('local-iconfinder-client-secret') ||
-      anonymousIconfinder.body.includes('fixture-oauth-token-')
-    ) {
-      throw new Error('IconFinder secret leaked in 401 response');
-    }
+    await page.reload();
+    await waitForDecodedImage(page, placed);
+    anonContext = await context
+      .browser()
+      .newContext({ viewport: { width: 1440, height: 1000 }, serviceWorkers: 'block' });
+    await installLoopbackRoutes(anonContext, false);
+    const viewer = await anonContext.newPage();
+    await viewer.goto(firstUrl);
+    await waitForDecodedImage(
+      viewer,
+      viewer.locator('.canvas-wrapper img[alt="' + name + '"]').first(),
+    );
+    await anonContext.close();
+    anonContext = null;
+    const status = await page.evaluate(
+      async (base) => (await fetch(base + '/api/image-generation')).status,
+      apiOrigin,
+    );
+    if (status !== 401) throw Error('Anonymous generation access');
     report.push(
-      'VS-12: Verified debounced IconFinder search, decoded fixture thumbnail drag onto canvas, anonymous 401 rejection, and zero secret exposure',
+      'VS-46: Generated and refined a private image, placed it, reloaded it and verified anonymous playback.',
     );
 
-    // -------------------------------------------------------------------------
     // Scenario 4 (VS-16): Real Chromium Audio Transport & 206 Byte-Range Seeking
     // -------------------------------------------------------------------------
     observedRange206Urls.length = 0;
@@ -1322,8 +1332,6 @@ async function storyFlow(
     const isolation = await page.evaluate(() => {
       const jwtRegex = /eyJ[A-Za-z0-9_-]{6,}\.[A-Za-z0-9_-]{6,}\.[A-Za-z0-9_-]{6,}/;
       const forbiddenSecrets = [
-        'local-iconfinder-client-secret',
-        'fixture-oauth-token-',
       ];
       const secretKeyNames = new Set([
         'idtoken',

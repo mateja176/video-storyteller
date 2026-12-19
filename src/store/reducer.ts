@@ -5,8 +5,6 @@ import {
   AuthAction,
   canvas,
   CanvasAction,
-  imageLibrary,
-  ImageLibraryAction,
   images,
   ImagesAction,
   lang,
@@ -32,8 +30,7 @@ export type Action =
   | LangAction
   | TheatricalModeAction
   | StorageAction
-  | CanvasAction
-  | ImageLibraryAction;
+  | CanvasAction;
 
 const actionReducerMap = {
   theme,
@@ -45,7 +42,6 @@ const actionReducerMap = {
   theatricalMode,
   storage,
   canvas,
-  imageLibrary,
 };
 
 const reducer = combineReducers(actionReducerMap);

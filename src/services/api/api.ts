@@ -1,14 +1,15 @@
-import {
-  createIconFinderSearchUrl,
-  IconfinderResponse,
-  IconFinderSearchParams,
-  MediaItem,
-  MediaKind,
-  User,
-} from 'models';
+import { MediaItem, MediaKind, User } from 'models';
 import { StoryWithId } from 'pages/Canvas/CanvasContext';
 import { authService } from '../auth';
 import { env } from '../env';
+
+export interface GenerationInput {
+  requestId: string;
+  prompt: string;
+  style: string;
+  transparent: boolean;
+  referenceAssetId?: string;
+}
 
 export interface MediaUrlMap {
   [ref: string]: string;
@@ -111,7 +112,9 @@ export const dataUrlToBlob = (dataUrl: string): Blob => {
   const contentType = mimeMatch ? mimeMatch[1] : 'application/octet-stream';
   const isBase64 = /;base64$/i.test(header);
   const binary = isBase64 ? atob(encoded) : decodeURIComponent(encoded);
-  const bytes = Uint8Array.from(binary.split('').map(char => char.charCodeAt(0)));
+  const bytes = Uint8Array.from(
+    binary.split('').map((char) => char.charCodeAt(0)),
+  );
   return new Blob([bytes], { type: contentType });
 };
 
@@ -123,11 +126,10 @@ export const uploadBinaryWithProgress = ({
 }: BinaryUploadOptions): Promise<void> =>
   new Promise((resolve, reject) => {
     const expectedLength = requiredHeaders['Content-Length'];
-    if (
-      expectedLength !== undefined &&
-      Number(expectedLength) !== body.size
-    ) {
-      reject(new Error('Upload body size does not match signed Content-Length.'));
+    if (expectedLength !== undefined && Number(expectedLength) !== body.size) {
+      reject(
+        new Error('Upload body size does not match signed Content-Length.'),
+      );
       return;
     }
 
@@ -141,7 +143,7 @@ export const uploadBinaryWithProgress = ({
     });
 
     if (onProgress && xhr.upload) {
-      xhr.upload.addEventListener('progress', event => {
+      xhr.upload.addEventListener('progress', (event) => {
         if (event.lengthComputable && event.total > 0) {
           onProgress(Math.round((event.loaded / event.total) * 100));
         }
@@ -171,8 +173,9 @@ export const uploadBinaryWithProgress = ({
   });
 
 export const createApiClient = (config: ApiClientConfig = {}) => {
-  const baseUrl = (
-    config.baseUrl !== undefined ? config.baseUrl : env.apiUrl
+  const baseUrl = (config.baseUrl !== undefined
+    ? config.baseUrl
+    : env.apiUrl
   ).replace(/\/+$/, '');
   const getToken = config.getToken || (() => authService.getBearerToken());
   const fetchImpl =
@@ -185,15 +188,9 @@ export const createApiClient = (config: ApiClientConfig = {}) => {
       method?: string;
       authenticated?: boolean;
       body?: unknown;
-      absoluteUrl?: string;
     } = {},
   ): Promise<T> => {
-    const {
-      method = 'GET',
-      authenticated = true,
-      body,
-      absoluteUrl,
-    } = options;
+    const { method = 'GET', authenticated = true, body } = options;
 
     const token = authenticated ? getToken() : null;
     if (authenticated && !token) {
@@ -204,7 +201,7 @@ export const createApiClient = (config: ApiClientConfig = {}) => {
       ...(body !== undefined ? { 'Content-Type': 'application/json' } : {}),
     };
 
-    const url = absoluteUrl || `${baseUrl}${path}`;
+    const url = `${baseUrl}${path}`;
     const response = await fetchImpl(url, {
       method,
       headers,
@@ -220,12 +217,13 @@ export const createApiClient = (config: ApiClientConfig = {}) => {
       const message =
         errorPayload && typeof errorPayload.message === 'string'
           ? errorPayload.message
-          : response.statusText || `Request failed with status ${response.status}`;
+          : response.statusText ||
+            `Request failed with status ${response.status}`;
       throw createApiError(response.status, code, message);
     }
 
     if (response.status === 204) {
-      return undefined as unknown as T;
+      return (undefined as unknown) as T;
     }
 
     return response.json() as Promise<T>;
@@ -251,20 +249,19 @@ export const createApiClient = (config: ApiClientConfig = {}) => {
       }),
 
     patchStory: (id: string, patch: PatchStoryInput) => {
-      const safePatch = Object.entries(patch).reduce<{ [key: string]: unknown }>(
+      const safePatch = Object.entries(patch).reduce<{
+        [key: string]: unknown;
+      }>(
         (acc, [key, value]) =>
           key === 'id' || key === 'authorId' || value === undefined
             ? acc
             : { ...acc, [key]: value },
         {},
       );
-      return request<StoryResponse>(
-        `/api/stories/${encodeURIComponent(id)}`,
-        {
-          method: 'PATCH',
-          body: safePatch,
-        },
-      );
+      return request<StoryResponse>(`/api/stories/${encodeURIComponent(id)}`, {
+        method: 'PATCH',
+        body: safePatch,
+      });
     },
 
     deleteStory: (id: string) =>
@@ -285,9 +282,7 @@ export const createApiClient = (config: ApiClientConfig = {}) => {
       }),
 
     listMedia: (kind: MediaKind) =>
-      request<ListMediaResponse>(
-        `/api/media?kind=${encodeURIComponent(kind)}`,
-      ),
+      request<ListMediaResponse>(`/api/media?kind=${encodeURIComponent(kind)}`),
 
     deleteMedia: (kind: MediaKind, id: string) =>
       request<void>(`/api/media/${kind}/${encodeURIComponent(id)}`, {
@@ -301,12 +296,18 @@ export const createApiClient = (config: ApiClientConfig = {}) => {
         )}/media/${kind}/${encodeURIComponent(id)}`,
       ),
 
-    searchIconFinder: (params: IconFinderSearchParams) => {
-      const searchBase = `${baseUrl}/api/iconfinder/search`;
-      return request<IconfinderResponse>('', {
-        absoluteUrl: createIconFinderSearchUrl(params, searchBase),
-      });
-    },
+    generationConfig: () =>
+      request<{ enabled: boolean }>('/api/image-generation'),
+    generateImage: (body: GenerationInput) =>
+      request<{ jobId: string }>('/api/image-generation', {
+        method: 'POST',
+        body,
+      }),
+    imageJob: (id: string) =>
+      request<{
+        status: 'queued' | 'running' | 'completed' | 'failed';
+        item?: MediaItem;
+      }>('/api/image-generation/' + encodeURIComponent(id)),
   };
 };
 

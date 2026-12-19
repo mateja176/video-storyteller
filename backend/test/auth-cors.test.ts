@@ -26,7 +26,6 @@ function buildTestApp(options: {
     authVerifier: options.authVerifier ?? localAuth,
     storyStore,
     mediaStore,
-    iconfinderCredentialsProvider: { async getCredentials() { return null; } },
     allowedOrigins: options.allowedOrigins ?? ['https://allowed.test'],
     now: options.now,
   });
@@ -347,13 +346,11 @@ describe('auth, /api/me, security headers, and CORS', () => {
       const info = JSON.parse(readyLine) as {
         ready: boolean;
         apiOrigin: string;
-        iconfinderOrigin: string;
         authMode: string;
       };
       assert.equal(info.ready, true);
       assert.equal(info.authMode, 'local');
       assert.match(info.apiOrigin, /^http:\/\/127\.0\.0\.1:\d+$/);
-      assert.match(info.iconfinderOrigin, /^http:\/\/127\.0\.0\.1:\d+$/);
 
       const tokenRes = await fetch(`${info.apiOrigin}/api/local-auth/token`, {
         method: 'POST',

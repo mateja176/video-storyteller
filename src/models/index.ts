@@ -4,8 +4,6 @@ export * from './app';
 export * from './auth';
 export * from './canvas';
 export * from './components';
-export * from './iconFinder';
-export * from './infiniteLoader';
 export * from './knowledgeGraph';
 export * from './models';
 export * from './storage';
